@@ -1,0 +1,166 @@
+"use client";
+
+import Link from "next/link";
+import { useParams, usePathname, useSearchParams } from "next/navigation";
+import { logout } from "../(auth)/actions";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+
+type Project = { id: string; name: string; color: string; role: string };
+
+const roleStyle: Record<string, string> = {
+  admin: "bg-ink text-lime",
+  editor: "bg-[#FFE1E8] text-[#A0234A]",
+  reviewer: "bg-brand text-white",
+};
+
+const views = [
+  ["admin", "Admin overview", "Team, invites, Telegram, processing"],
+  ["editor", "Editor screens", "Upload batches, fix notes, new versions"],
+  ["reviewer", "Reviewer screens", "Watch, leave notes, approve"],
+];
+
+// Inside a project: switcher, admin nav and role. Everywhere: the account menu.
+export function ProjectNav({ projects, name, email, initials }: { projects: Project[]; name: string; email: string; initials: string }) {
+  const { id } = useParams<{ id?: string }>();
+  const path = usePathname();
+  const as = useSearchParams().get("as");
+  const p = projects.find((x) => x.id === id);
+  // Admins can preview the other roles' screens; the API still checks their real role on every action.
+  const viewing = p?.role === "admin" && (as === "editor" || as === "reviewer") ? as : p?.role;
+
+  // As in the design: Projects and Telegram are sections of the Team page.
+  const links = p
+    ? [
+        ["Overview", `/projects/${p.id}`],
+        ["Team", `/projects/${p.id}/team`],
+        ["Projects", `/projects/${p.id}/team#projects`],
+        ["Telegram", `/projects/${p.id}/team#telegram`],
+      ]
+    : [];
+
+  return (
+    <>
+      {p && (
+        <>
+          <Link
+            href="/"
+            aria-label={`Switch project. Current project: ${p.name}`}
+            className="-ml-2 flex min-h-10 items-center gap-2 rounded-full bg-field pr-3 pl-1.5 text-sm font-bold hover:bg-[#E6EEFD]"
+          >
+            <span aria-hidden className="size-7 rounded-[9px]" style={{ background: p.color }} />
+            {p.name}
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <path d="M6 9l6 6 6-6" />
+            </svg>
+          </Link>
+          <nav aria-label="Main" className="flex flex-1 flex-wrap justify-center gap-1">
+            {viewing === "admin" &&
+              links.map(([label, href]) => (
+                <Link
+                  key={label}
+                  href={href}
+                  aria-current={href === path ? "page" : undefined}
+                  className={`rounded-full px-4 py-2.5 text-sm ${href === path ? "bg-ink font-semibold text-white" : "font-medium hover:bg-field"}`}
+                >
+                  {label}
+                </Link>
+              ))}
+          </nav>
+        </>
+      )}
+
+      {p && viewing === "editor" && (
+        <Link
+          href={`/projects/${p.id}/upload`}
+          className="flex min-h-11 items-center gap-2 rounded-full bg-brand px-5 text-sm font-semibold text-white hover:bg-brand-ink"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden>
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+          New batch
+        </Link>
+      )}
+
+      {p?.role === "admin" ? (
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            className={`flex min-h-11 items-center gap-2 rounded-full px-3.5 text-[13px] font-extrabold outline-none focus-visible:ring-3 focus-visible:ring-ring/50 ${roleStyle[viewing!]}`}
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" />
+              <circle cx="12" cy="12" r="3" />
+            </svg>
+            View as: <span className="capitalize">{viewing}</span>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <path d="M6 9l6 6 6-6" />
+            </svg>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" sideOffset={10} className="w-[340px] rounded-[26px] p-2.5">
+              <DropdownMenuGroup>
+                <DropdownMenuLabel className="px-3 pt-1.5 pb-1 font-bold text-muted">See {p.name} the way your team does</DropdownMenuLabel>
+                {views.map(([role, title, hint]) => (
+                  <DropdownMenuItem
+                    key={role}
+                    render={<Link href={role === "admin" ? `/projects/${p.id}` : `/projects/${p.id}?as=${role}`} />}
+                    className={`gap-3 rounded-[18px] px-3 py-2.5 ${viewing === role ? "bg-[#EEF3FB]" : ""}`}
+                  >
+                    <span className={`min-w-16 rounded-full px-2.5 py-1.5 text-center text-xs font-extrabold capitalize ${roleStyle[role]}`}>{role}</span>
+                    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <span className="font-extrabold">{title}</span>
+                      <span className="text-xs text-muted">{hint}</span>
+                    </span>
+                    {viewing === role && (
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#2F6FEB" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-label="Current view">
+                        <path d="M5 12l5 5 9-10" />
+                      </svg>
+                    )}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuGroup>
+              <p className="mt-1 border-t border-border px-3 pt-2 pb-1 text-xs leading-snug text-muted">
+                You keep admin rights in every view. Switch back any time from the lime bar at the top.
+              </p>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      ) : (
+        viewing && <span className={`rounded-full px-3 py-1.5 text-xs font-bold capitalize ${roleStyle[viewing] ?? ""}`}>{viewing}</span>
+      )}
+
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          aria-label={`Account menu, signed in as ${name}`}
+          className="flex size-11 items-center justify-center rounded-full bg-ink text-[15px] font-bold text-lime outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+        >
+          {initials}
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" sideOffset={10} className="w-64 rounded-[22px] p-2">
+          <DropdownMenuGroup>
+            <DropdownMenuLabel className="flex flex-col px-3 py-2">
+              <span className="truncate text-sm font-bold text-ink">{name}</span>
+              {email !== name && <span className="truncate text-xs text-muted">{email}</span>}
+            </DropdownMenuLabel>
+          </DropdownMenuGroup>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem render={<Link href="/" />} className="min-h-10 rounded-xl px-3">
+            All projects
+          </DropdownMenuItem>
+          <DropdownMenuItem render={<Link href="/projects/new" />} className="min-h-10 rounded-xl px-3">
+            New project
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem variant="destructive" onClick={() => logout()} className="min-h-10 rounded-xl px-3 font-semibold">
+            Log out
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </>
+  );
+}
