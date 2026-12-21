@@ -9,6 +9,7 @@ import { passwordOk } from "./password";
 export type AuthState = {
   error?: string;
   sent?: boolean;
+  botUrl?: string;
   name?: string;
   email?: string;
   telegram?: string;
@@ -64,21 +65,24 @@ export async function signup(_: AuthState, formData: FormData): Promise<AuthStat
 
   if (!name) return { ...back, error: "Add your name." };
   if (!passwordOk(password)) return { ...back, error: "The password doesn’t meet all the rules." };
-  if (telegram && !/^[A-Za-z0-9_]{5,32}$/.test(telegram)) {
-    return { ...back, error: "That Telegram username doesn’t look right (5–32 letters, numbers or _)." };
+  if (!/^[A-Za-z0-9_]{5,32}$/.test(telegram)) {
+    return { ...back, error: "Add the Telegram username that will confirm this account." };
   }
 
-  const supabase = await createClient();
-  const { data, error } = await supabase.auth.signUp({
-    email,
-    password,
-    options: {
-      // Keys match handle_new_user() in Relay/supabase (it copies full_name into public.users).
-      data: { full_name: name, telegram_username: telegram || null },
-      emailRedirectTo: await callbackUrl(),
-    },
-  });
-  if (error) return { ...back, error: error.message };
-  if (data.session) redirect("/"); // email confirmation is off in this Supabase project
-  return { ...back, sent: true };
+  const api = process.env.RELAY_API_URL ?? "http://localhost:3000";
+  let response: Response;
+  try {
+    response = await fetch(`${api}/api/auth/telegram-signup`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name, email, password, telegram }),
+    });
+  } catch {
+    return { ...back, error: "The API on port 3000 is not running." };
+  }
+  const payload = (await response.json().catch(() => null)) as { error?: { message?: string }; botUrl?: string } | null;
+  if (!response.ok || !payload?.botUrl) {
+    return { ...back, error: payload?.error?.message ?? "Could not start Telegram confirmation." };
+  }
+  return { ...back, sent: true, botUrl: payload.botUrl };
 }

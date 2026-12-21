@@ -21,7 +21,7 @@ type ProjectRow = {
   }[];
 };
 type Invites = {
-  links: Record<"reviewer" | "editor", string | null>;
+  links: Record<"reviewer" | "editor" | "admin", string | null>;
   pending: { id: string; email: string; role: Role; createdAt: string }[];
 };
 
@@ -118,7 +118,7 @@ async function Team({ params }: { params: PageProps<"/projects/[id]/team">["para
           <InvitePanel
             projectId={p.id}
             origin={origin}
-            links={invites.data?.links ?? { reviewer: null, editor: null }}
+            links={invites.data?.links ?? { reviewer: null, editor: null, admin: null }}
             pending={invites.data?.pending ?? []}
             loadError={invites.error}
           />

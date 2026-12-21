@@ -15,8 +15,19 @@ export function SignupForm() {
       <div role="status" className="flex flex-col gap-4">
         <h1 className="text-[30px] font-extrabold tracking-[-0.03em]">Welcome, {state.name}</h1>
         <p className="text-[15px] leading-normal text-[#3D4555]">
-          We sent a confirmation link to <strong>{state.email}</strong>. Open it on this device to finish signing up.
+          No email is sent. Open the bot, press <strong>Start</strong>, then <strong>Confirm account</strong>. That locks{" "}
+          <strong>@{state.telegram}</strong> to <strong>{state.email}</strong>.
         </p>
+        {state.botUrl && (
+          <a
+            href={state.botUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex h-12 w-full items-center justify-center rounded-full bg-[#229ED9] px-5 text-[15px] font-bold text-white"
+          >
+            Open the bot and press Start
+          </a>
+        )}
       </div>
     );
   }
@@ -90,12 +101,12 @@ export function SignupForm() {
         <label className={labelClass}>
           <span className="flex items-center gap-2">
             Telegram username
-            <span className="rounded-full bg-[#E6EEFD] px-2 py-0.5 text-[11px] font-bold text-brand-ink">Optional</span>
           </span>
           <input
             name="telegram"
             type="text"
             placeholder="@username"
+            required
             autoCapitalize="none"
             spellCheck={false}
             pattern="@?[A-Za-z0-9_]{5,32}"
@@ -105,7 +116,7 @@ export function SignupForm() {
           />
           <span id="telegram-error" className="field-error">Use 5–32 letters, numbers or _.</span>
           <span id="telegram-hint" className="text-xs font-medium">
-            So the bot can @mention you in the team group.
+            Confirmation goes here, not to email. You must press Start in the bot.
           </span>
         </label>
         <Cta pending={pending}>Create account</Cta>

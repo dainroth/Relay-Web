@@ -23,11 +23,11 @@ export function InvitePanel({
 }: {
   projectId: string;
   origin: string;
-  links: Record<"reviewer" | "editor", string | null>;
+  links: Record<"reviewer" | "editor" | "admin", string | null>;
   pending: Pending[];
   loadError?: string;
 }) {
-  const [role, setRole] = useState<"reviewer" | "editor">("reviewer");
+  const [role, setRole] = useState<"reviewer" | "editor" | "admin">("reviewer");
   const [copied, setCopied] = useState(false);
   const [state, action, sending] = useActionState(inviteByEmail, {});
   const [cancelling, startCancel] = useTransition();
@@ -48,8 +48,8 @@ export function InvitePanel({
         <span id="invite-role-label" className="text-[13px] font-semibold text-muted">
           People who join with the link are
         </span>
-        <div role="radiogroup" aria-labelledby="invite-role-label" className="grid grid-cols-2 gap-1 rounded-full bg-white p-1">
-          {(["reviewer", "editor"] as const).map((r) => (
+        <div role="radiogroup" aria-labelledby="invite-role-label" className="grid grid-cols-3 gap-1 rounded-full bg-white p-1">
+          {(["reviewer", "editor", "admin"] as const).map((r) => (
             <button
               key={r}
               role="radio"
