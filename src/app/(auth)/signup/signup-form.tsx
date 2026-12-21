@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState, useState } from "react";
+import { useActionState, useEffect, useState } from "react";
 import { signup } from "../actions";
 import { passwordOk, passwordRules } from "../password";
 import { Cta, Note, fieldClass, labelClass } from "../ui";
@@ -9,6 +9,10 @@ import { Cta, Note, fieldClass, labelClass } from "../ui";
 export function SignupForm() {
   const [state, action, pending] = useActionState(signup, {});
   const [password, setPassword] = useState("");
+
+  useEffect(() => {
+    if (state.sent && state.botUrl) window.location.assign(state.botUrl);
+  }, [state.sent, state.botUrl]);
 
   if (state.sent) {
     return (
