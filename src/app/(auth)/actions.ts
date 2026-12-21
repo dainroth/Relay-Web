@@ -51,9 +51,11 @@ export async function login(_: AuthState, formData: FormData): Promise<AuthState
   redirect(next);
 }
 
-export async function logout() {
+// As a form action it can send people back to a page after they log in again (e.g. an invite's "Not you?").
+export async function logout(formData?: FormData) {
   await (await createClient()).auth.signOut();
-  redirect("/login");
+  const next = safeNext(formData?.get("next"));
+  redirect(next === "/" ? "/login" : `/login?next=${encodeURIComponent(next)}`);
 }
 
 export async function signup(_: AuthState, formData: FormData): Promise<AuthState> {

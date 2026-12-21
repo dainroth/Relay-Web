@@ -9,11 +9,13 @@ export async function callApi<T>(path: string, body?: unknown, method = "POST"):
   } = await supabase.auth.getSession(); // the API checks this token itself with getUser
   if (!session) return { error: "Please log in again." };
 
+  // FormData (file uploads) goes as-is so fetch sets the multipart boundary.
+  const form = body instanceof FormData;
   try {
     const res = await fetch(`${process.env.RELAY_API_URL}${path}`, {
       method,
-      headers: { "content-type": "application/json", authorization: `Bearer ${session.access_token}` },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: { ...(form ? {} : { "content-type": "application/json" }), authorization: `Bearer ${session.access_token}` },
+      body: body === undefined ? undefined : form ? body : JSON.stringify(body),
     });
     const json = await res.json().catch(() => null);
     if (!res.ok) return { error: json?.error?.message ?? "Something went wrong. Try again." };

@@ -35,16 +35,25 @@ export function ProjectNav({ projects, name, email, initials }: { projects: Proj
   const p = projects.find((x) => x.id === id);
   // Admins can preview the other roles' screens; the API still checks their real role on every action.
   const viewing = p?.role === "admin" && (as === "editor" || as === "reviewer") ? as : p?.role;
+  const q = viewing !== p?.role ? `?as=${viewing}` : ""; // keeps an admin's preview on every link
 
   // As in the design: Projects and Telegram are sections of the Team page.
-  const links = p
-    ? [
-        ["Overview", `/projects/${p.id}`],
-        ["Team", `/projects/${p.id}/team`],
-        ["Projects", `/projects/${p.id}/team#projects`],
-        ["Telegram", `/projects/${p.id}/team#telegram`],
-      ]
-    : [];
+  const links = !p
+    ? []
+    : viewing === "admin"
+      ? [
+          ["Overview", `/projects/${p.id}`],
+          ["Team", `/projects/${p.id}/team`],
+          ["Projects", `/projects/${p.id}/team#projects`],
+          ["Telegram", `/projects/${p.id}/team#telegram`],
+        ]
+      : viewing === "editor"
+        ? [
+            ["To do", `/projects/${p.id}${q}`],
+            ["My videos", `/projects/${p.id}/videos${q}`],
+          ]
+        : [];
+  const here = path + q;
 
   return (
     <>
@@ -62,30 +71,30 @@ export function ProjectNav({ projects, name, email, initials }: { projects: Proj
             </svg>
           </Link>
           <nav aria-label="Main" className="flex flex-1 flex-wrap justify-center gap-1">
-            {viewing === "admin" &&
-              links.map(([label, href]) => (
-                <Link
-                  key={label}
-                  href={href}
-                  aria-current={href === path ? "page" : undefined}
-                  className={`rounded-full px-4 py-2.5 text-sm ${href === path ? "bg-ink font-semibold text-white" : "font-medium hover:bg-field"}`}
-                >
-                  {label}
-                </Link>
-              ))}
+            {links.map(([label, href]) => (
+              <Link
+                key={label}
+                href={href}
+                aria-current={href === here ? "page" : undefined}
+                className={`rounded-full px-4 py-2.5 text-sm ${href === here ? "bg-ink font-semibold text-white" : "font-medium hover:bg-field"}`}
+              >
+                {label}
+              </Link>
+            ))}
           </nav>
         </>
       )}
 
-      {p && viewing === "editor" && (
+      {p && viewing === "editor" && !/\/videos\/[^/]+\/upload$/.test(path) && (
         <Link
-          href={`/projects/${p.id}/upload`}
-          className="flex min-h-11 items-center gap-2 rounded-full bg-brand px-5 text-sm font-semibold text-white hover:bg-brand-ink"
+          href={`/projects/${p.id}/upload${q}`}
+          aria-current={path.endsWith("/upload") ? "page" : undefined}
+          className={`flex min-h-11 items-center gap-2 rounded-full px-5 text-sm font-bold text-white ${path.endsWith("/upload") ? "bg-ink" : "bg-brand hover:bg-brand-ink"}`}
         >
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden>
             <path d="M12 5v14M5 12h14" />
           </svg>
-          New batch
+          Upload videos
         </Link>
       )}
 

@@ -1,7 +1,8 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
-const PUBLIC = ["/login", "/signup", "/auth"];
+// /join shows signed-out people what they're invited to; joining itself still needs a login.
+const PUBLIC = ["/login", "/signup", "/auth", "/join"];
 
 // Refreshes the Supabase session cookie on every request and sends
 // signed-out people to /login. Pages must still check the user themselves.

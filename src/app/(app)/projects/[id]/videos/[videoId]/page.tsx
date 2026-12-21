@@ -21,6 +21,7 @@ type VideoRow = {
   video_versions: {
     id: string;
     version_num: number;
+    note_to_reviewer: string | null;
     video_uploads: { state: "uploading" | "processing" | "ready" | "failed"; progress_pct: number; error: string | null } | null;
     comments: {
       id: string;
@@ -61,7 +62,7 @@ async function Video({ params, searchParams }: Pick<PageProps<"/projects/[id]/vi
       .from("videos")
       .select(
         `id, title, status, review_batches!inner(project_id, title, videos(id, title, status, position)),
-         video_versions(id, version_num, video_uploads(state, progress_pct, error),
+         video_versions(id, version_num, note_to_reviewer, video_uploads(state, progress_pct, error),
            comments(id, body, timestamp_ms, created_at, users(full_name),
              comment_status_changes(status, changed_at, users(full_name)),
              comment_replies(id, body, created_at, users(full_name))))`,
@@ -108,11 +109,19 @@ async function Video({ params, searchParams }: Pick<PageProps<"/projects/[id]/vi
   return (
     <>
       <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-2 text-sm text-muted">
-        <Link href={`/projects/${id}`} className="hover:text-ink">
+        <Link href={`/projects/${id}${editorView && realRole === "admin" ? "?as=editor" : ""}`} className="hover:text-ink">
           {editorView ? "My to-do" : video.review_batches.title}
         </Link>
         <span aria-hidden>/</span>
         <span className="flex-1 font-semibold text-ink">{video.title}</span>
+        {editorView && video.status === "revisions" && (
+          <Link
+            href={`/projects/${id}/videos/${video.id}/upload${realRole === "admin" ? "?as=editor" : ""}`}
+            className="flex min-h-11 items-center rounded-full bg-brand px-4.5 font-bold text-white hover:bg-brand-ink"
+          >
+            Upload v{latest.version_num + 1}
+          </Link>
+        )}
         {!editorView && queue.length > 1 && (
           <span className="flex items-center gap-2">
             <span className="pr-1 text-[13px]">
@@ -136,6 +145,12 @@ async function Video({ params, searchParams }: Pick<PageProps<"/projects/[id]/vi
           </span>
         )}
       </nav>
+
+      {latest.note_to_reviewer && (
+        <p className="rounded-[22px] bg-white px-5 py-4 text-[15px] leading-normal">
+          <strong>Editor’s note on v{latest.version_num}:</strong> {latest.note_to_reviewer}
+        </p>
+      )}
 
       {playback?.data ? (
         editorView ? (

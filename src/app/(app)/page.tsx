@@ -120,14 +120,14 @@ function NoProject({ email }: { email: string }) {
       </span>
       <h1 className="text-4xl font-extrabold tracking-[-0.03em] sm:text-5xl">You’re not in a project yet</h1>
       <p className="text-lg leading-relaxed text-[#3D4555]">
-        Ask your admin to add <strong className="text-ink">{email}</strong> to their project. It shows up here as soon as they do.
+        Ask your admin for an invite link, or ask them to invite <strong className="text-ink">{email}</strong>. The project shows up here as soon as they do.
       </p>
 
       <div className="flex flex-col gap-3 rounded-[28px] bg-[#EEF3FB] p-5">
         <h2 className="font-bold">Got an invite link?</h2>
         <JoinForm />
         <p id="invite-hint" className="text-sm text-muted">
-          Links shared in Telegram open Relay and join you in one tap.
+          Links shared in Telegram open Relay, then you join in one tap.
         </p>
       </div>
 
@@ -138,8 +138,10 @@ function NoProject({ email }: { email: string }) {
       </div>
 
       <Link href="/projects/new" className="flex items-center gap-4 rounded-[28px] bg-field p-5 hover:bg-[#E6EEFD]">
-        <span aria-hidden className="flex size-14 items-center justify-center rounded-2xl bg-brand text-3xl text-white">
-          +
+        <span aria-hidden className="flex size-14 items-center justify-center rounded-2xl bg-brand text-white">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round">
+            <path d="M12 5v14M5 12h14" />
+          </svg>
         </span>
         <span className="flex flex-col">
           <span className="text-xl font-extrabold">Create my own project</span>

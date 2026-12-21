@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { callApi } from "@/lib/api";
+import { createClient } from "@/lib/supabase/server";
 
 export type CreateProjectState = {
   error?: string;
@@ -86,6 +87,32 @@ export async function completeUpload(projectId: string, versionId: string, uploa
   const { error } = await callApi("/api/uploads/complete", { versionId, uploadId, parts });
   if (!error) revalidatePath(`/projects/${projectId}`);
   return { error };
+}
+
+// Next version of an existing video. The API carries open notes over and puts the video back in review.
+export async function createVersion(projectId: string, videoId: string, file: { name: string; size: number; type: string }, note: string) {
+  const res = await callApi<InitVideo>(`/api/videos/${videoId}/versions`, { file, note: note.trim() || null });
+  if (!res.error) revalidatePath(`/projects/${projectId}`, "layout");
+  return res;
+}
+
+export async function deleteVideo(projectId: string, videoId: string): Promise<Result> {
+  const { error } = await callApi(`/api/videos/${videoId}`, undefined, "DELETE");
+  if (!error) revalidatePath(`/projects/${projectId}`, "layout");
+  return { error };
+}
+
+// The API checks the role, the size (under 1 MB) and the format (.srt or .vtt).
+export async function addSubtitle(form: FormData): Promise<Result> {
+  const { error } = await callApi("/api/subtitles", form);
+  return { error };
+}
+
+// The upload form polls this while the 1080p copies are made. RLS limits rows to the caller's projects.
+export async function uploadProgress(versionIds: string[]) {
+  const supabase = await createClient();
+  const { data } = await supabase.from("video_uploads").select("version_id, state, progress_pct, error").in("version_id", versionIds);
+  return (data ?? []) as { version_id: string; state: "uploading" | "processing" | "ready" | "failed"; progress_pct: number; error: string | null }[];
 }
 
 export async function sendBatch(projectId: string, batchId: string): Promise<Result> {

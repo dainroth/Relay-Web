@@ -83,6 +83,69 @@ body {
   display: block;
 }
 
+/* 404, on a 4 s loop: the skeleton hums, a bolt cracks down at 1.8 s, it flickers
+   bright/dark like a cartoon x-ray while it shakes, a few sparks fly, then it settles. */
+.zap-body {
+  animation: zap-body 4s infinite;
+  transform-origin: 50% 85%;
+}
+.zap-bolt {
+  animation: zap-bolt 4s infinite;
+  opacity: 0;
+  transform-origin: 50% 0;
+}
+.zap-halo {
+  animation: zap-halo 4s infinite;
+}
+.zap-spark {
+  animation: zap-spark 4s infinite;
+  opacity: 0;
+}
+@keyframes zap-body {
+  0%, 100% { transform: translate(0, 0); filter: none; }
+  /* idle hum */
+  10% { transform: translate(-1px, 0); }
+  20% { transform: translate(1px, 0); filter: brightness(1.15) hue-rotate(-25deg); }
+  30% { transform: translate(-1px, 0); filter: none; }
+  40% { transform: translate(1px, 0); filter: brightness(1.15) hue-rotate(-25deg); }
+  45% { transform: translate(0, 0); filter: none; }
+  /* struck: flips between electric lime and an inverted x-ray negative while it shakes */
+  46% { transform: translate(-5px, 2px) rotate(-3deg); filter: hue-rotate(-140deg) saturate(2.2) brightness(1.4); }
+  49% { transform: translate(5px, -2px) rotate(3deg); filter: invert(1) contrast(1.4); }
+  52% { transform: translate(-4px, -1px) rotate(-2deg); filter: hue-rotate(-140deg) saturate(2.2) brightness(1.4); }
+  55% { transform: translate(4px, 2px) rotate(2deg); filter: invert(1) contrast(1.4); }
+  58% { transform: translate(-2px, 0) rotate(-1deg); filter: hue-rotate(-140deg) saturate(1.6) brightness(1.2); }
+  62% { transform: translate(1px, 0) rotate(0.5deg); filter: none; }
+  66% { transform: translate(0, 0) rotate(0); }
+}
+@keyframes zap-bolt {
+  0%, 44% { opacity: 0; transform: scaleY(0); }
+  46% { opacity: 1; transform: scaleY(1); }
+  49% { opacity: 0.2; }
+  51% { opacity: 1; }
+  57% { opacity: 1; transform: scaleY(1); }
+  60%, 100% { opacity: 0; transform: scaleY(1); }
+}
+@keyframes zap-halo {
+  0%, 45%, 59%, 100% { fill: var(--color-lime); }
+  46%, 48% { fill: #fff; }
+  50% { fill: var(--color-lime); }
+  52%, 54% { fill: #fff; }
+}
+@keyframes zap-spark {
+  0%, 56% { opacity: 0; transform: translate(0, 0) scale(0.4); }
+  60% { opacity: 1; transform: translate(var(--dx), var(--dy)) scale(1); }
+  72%, 100% { opacity: 0; transform: translate(calc(var(--dx) * 1.6), calc(var(--dy) * 1.6)) scale(0.6); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .zap-body,
+  .zap-bolt,
+  .zap-halo,
+  .zap-spark {
+    animation: none;
+  }
+}
+
 :root {
   --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);
