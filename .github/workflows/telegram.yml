@@ -14,9 +14,9 @@ jobs:
     steps:
       - name: Send Telegram update
         env:
-          DEV_TELEGRAM_BOT_TOKEN: ${{ secrets.DEV_TELEGRAM_BOT_TOKEN }}
-          DEV_TELEGRAM_CHAT_ID: ${{ secrets.DEV_TELEGRAM_CHAT_ID }}
-          DEV_TELEGRAM_THREAD_ID: ${{ secrets.DEV_TELEGRAM_THREAD_ID }}
+          DEV_TELEGRAM_BOT_TOKEN: ${{ secrets.DEV_TELEGRAM_BOT_TOKEN || vars.DEV_TELEGRAM_BOT_TOKEN }}
+          DEV_TELEGRAM_CHAT_ID: ${{ secrets.DEV_TELEGRAM_CHAT_ID || vars.DEV_TELEGRAM_CHAT_ID }}
+          DEV_TELEGRAM_THREAD_ID: ${{ secrets.DEV_TELEGRAM_THREAD_ID || vars.DEV_TELEGRAM_THREAD_ID }}
           ALERT_TIMEZONE: Asia/Phnom_Penh
           ALERT_TZ_LABEL: UTC+7
         run: |
@@ -32,8 +32,8 @@ jobs:
           const tzLabel = process.env.ALERT_TZ_LABEL || 'UTC+7';
 
           if (!token || !chatId) {
-            console.log('::warning::DEV_TELEGRAM_BOT_TOKEN or DEV_TELEGRAM_CHAT_ID is missing. Skipping Telegram alert.');
-            process.exit(0);
+            console.error('::error::DEV_TELEGRAM_BOT_TOKEN or DEV_TELEGRAM_CHAT_ID is missing. Add both as repository secrets or variables with those exact names.');
+            process.exit(1);
           }
 
           const event = JSON.parse(readFileSync(eventPath, 'utf8'));
