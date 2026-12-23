@@ -230,4 +230,9 @@ body {
   html {
     @apply font-sans;
   }
+  html.telegram-mini-app,
+  html.telegram-mini-app body {
+    min-height: 100dvh;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
 }
