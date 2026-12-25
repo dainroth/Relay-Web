@@ -1,0 +1,5 @@
+{
+  "discord.enabled": true,
+  "discord.removeRemoteRepository": true,
+  "discord.suppressNotifications": true
+}

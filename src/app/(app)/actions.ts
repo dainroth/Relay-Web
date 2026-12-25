@@ -66,8 +66,8 @@ export async function addNote(projectId: string, versionId: string, body: string
   return { error };
 }
 
-export async function decide(projectId: string, videoId: string, versionId: string, decision: "approved" | "revisions"): Promise<Result> {
-  const { error } = await callApi("/api/status", { videoId, versionId, decision });
+export async function decide(projectId: string, videoId: string, versionId: string, decision: "approved" | "revisions", message?: string): Promise<Result> {
+  const { error } = await callApi("/api/status", { videoId, versionId, decision, message: message?.trim() || null });
   if (!error) revalidatePath(`/projects/${projectId}`, "layout");
   return { error };
 }

@@ -28,7 +28,7 @@ const views = [
 ];
 
 // Inside a project: switcher, admin nav and role. Everywhere: the account menu.
-export function ProjectNav({ projects, name, email, initials }: { projects: Project[]; name: string; email: string; initials: string }) {
+export function ProjectNav({ projects, name, email, initials, telegram }: { projects: Project[]; name: string; email: string; initials: string; telegram: boolean }) {
   const { id } = useParams<{ id?: string }>();
   const path = usePathname();
   const as = useSearchParams().get("as");
@@ -52,7 +52,10 @@ export function ProjectNav({ projects, name, email, initials }: { projects: Proj
             ["To do", `/projects/${p.id}${q}`],
             ["My videos", `/projects/${p.id}/videos${q}`],
           ]
-        : [];
+        : [
+            ["To review", `/projects/${p.id}${q}`],
+            ["Approved", `/projects/${p.id}/approved${q}`],
+          ];
   const here = path + q;
 
   return (
@@ -96,6 +99,15 @@ export function ProjectNav({ projects, name, email, initials }: { projects: Proj
           </svg>
           Upload videos
         </Link>
+      )}
+
+      {p && telegram && (
+        <span className="flex min-h-9 items-center gap-1.5 rounded-full bg-[#E4F9B5] px-3.5 text-[13px] font-bold text-[#3A5A00]">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z" />
+          </svg>
+          Telegram on
+        </span>
       )}
 
       {p?.role === "admin" ? (

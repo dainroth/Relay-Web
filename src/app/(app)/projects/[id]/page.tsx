@@ -110,7 +110,7 @@ async function Overview({ params, searchParams }: Pick<PageProps<"/projects/[id]
         {role === "editor" ? (
           <EditorHome projectId={p.id} firstName={firstName} />
         ) : (
-          <ReviewerHome projectId={p.id} projectName={p.name} firstName={firstName} />
+          <ReviewerHome projectId={p.id} projectName={p.name} />
         )}
       </>
     );

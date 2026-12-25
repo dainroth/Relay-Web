@@ -2,10 +2,12 @@
 
 import { AnimatePresence, motion } from "framer-motion";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { plural } from "@/lib/format";
 import { Rise, Stagger, Swoosh, spring } from "../../motion";
+import { HowItWorks, type Step } from "./how-it-works";
 
 type Status = "pending" | "revisions" | "approved" | "processing";
 export type Batch = { id: string; title: string; editor: string; when: string; isNew: boolean; videos: { id: string; status: Status }[]; openId?: string };
@@ -26,44 +28,65 @@ const filters = [
 ] as const;
 type Filter = (typeof filters)[number][0];
 
+const steps: Step[] = [
+  { title: "You get a Telegram ping", hint: "When an editor’s batch is ready for you.", tile: "bg-[#229ED9] text-white", icon: "M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z" },
+  { title: "Watch and leave notes", hint: "Pause anywhere, type what should change.", tile: "bg-[#E6EEFD] text-brand", icon: "M3 5h18v14H3zM10 9l5 3-5 3z" },
+  { title: "Approve or ask for changes", hint: "One tap. The editor gets pinged either way.", tile: "bg-lime text-ink", icon: "M5 12l5 5 9-10" },
+];
+
 // A batch sits under the filter of its "loudest" state: anything to review wins, then changes asked, else approved.
 const group = (b: Batch): Exclude<Filter, "all"> =>
   b.videos.some((v) => v.status === "pending") ? "pending" : b.videos.some((v) => v.status === "revisions") ? "revisions" : "approved";
 
-export function ReviewerBoard({ projectId, projectName, firstName, batches }: { projectId: string; projectName: string; firstName: string; batches: Batch[] }) {
+export function ReviewerBoard({
+  projectId,
+  projectName,
+  today,
+  approvedThisWeek,
+  batches,
+}: {
+  projectId: string;
+  projectName: string;
+  today: string;
+  approvedThisWeek: number;
+  batches: Batch[];
+}) {
+  const q = useSearchParams().get("as") === "reviewer" ? "?as=reviewer" : ""; // keeps an admin's preview on every link
   const [filter, setFilter] = useState<Filter>("all");
   const all = batches.flatMap((b) => b.videos);
   const count = (s: Status) => all.filter((v) => v.status === s).length;
   const toReview = count("pending");
+  const fresh = batches.filter((b) => b.isNew).length;
   const first = batches.find((b) => b.videos.some((v) => v.status === "pending"))?.openId;
   const shown = batches.filter((b) => filter === "all" || group(b) === filter);
 
   const stats = [
     { label: "To review", value: toReview, tag: "In review", card: "bg-white", pill: "bg-[#E6EEFD] text-brand-ink", rotate: -4, y: 0 },
     { label: "With editors", value: count("revisions"), tag: "Changes asked", card: "bg-white", pill: "bg-[#FFE8D6] text-[#9A3F00]", rotate: 3, y: 18 },
-    { label: "Approved", value: count("approved"), tag: "Approved", card: "bg-lime", pill: "bg-ink text-lime", rotate: -2, y: 0 },
+    { label: "Approved this week", value: approvedThisWeek, tag: "Approved", card: "bg-lime", pill: "bg-ink text-lime", rotate: -2, y: 0 },
   ];
 
   return (
     <>
+      <HowItWorks steps={steps} storageKey="relay:reviewer-howto-dismissed" />
+
       <section className="relative flex flex-wrap items-center gap-8 overflow-hidden rounded-[36px] bg-brand p-8 text-white sm:p-12">
         <Swoosh className="absolute -right-16 -bottom-20" />
         <div className="relative flex flex-[1_1_420px] flex-col gap-5">
           <span className="self-start rounded-full bg-white/20 px-3.5 py-2 text-[13px] font-semibold">
-            {projectName}
-            {firstName && ` · hi ${firstName}`}
+            {projectName} · {today}
           </span>
           <h1 className="text-5xl leading-[1.02] font-extrabold tracking-[-0.035em] sm:text-[56px]">
             {toReview ? `${plural(toReview, "video is", "videos are")} waiting on you` : "Nothing to review right now"}
           </h1>
           <p className="max-w-[440px] text-[17px] leading-normal text-[#EAF1FF]">
             {toReview
-              ? "Watch them back-to-back and leave notes right on the timeline."
+              ? `${fresh ? `${plural(fresh, "new batch", "new batches")} landed in the last day. ` : ""}Watch them back-to-back and leave notes right on the timeline.`
               : "When an editor sends a batch for review, you get a Telegram ping and it shows up here."}
           </p>
           {first && (
             <Link
-              href={`/projects/${projectId}/videos/${first}`}
+              href={`/projects/${projectId}/videos/${first}${q}`}
               className="flex min-h-13 items-center gap-3.5 self-start rounded-full bg-white py-1.5 pr-1.5 pl-5.5 text-[15px] font-semibold text-ink"
             >
               Start reviewing
@@ -83,8 +106,12 @@ export function ReviewerBoard({ projectId, projectName, firstName, batches }: { 
                 animate={{ rotate: s.rotate, y: s.y }}
                 whileHover={{ rotate: 0, y: s.y - 6 }}
                 transition={spring}
-                className={`flex w-[180px] flex-col gap-3.5 rounded-[26px] p-5.5 text-ink shadow-[0_18px_40px_rgba(10,30,80,0.18)] ${s.card}`}
+                className={`relative flex w-[180px] flex-col gap-3.5 rounded-[26px] p-5.5 text-ink shadow-[0_18px_40px_rgba(10,30,80,0.18)] ${s.card}`}
               >
+                {/* paper clip, as in the design */}
+                <svg width="14" height="30" viewBox="0 0 14 30" fill="none" stroke="#A9B4C8" strokeWidth="2" strokeLinecap="round" aria-hidden className="absolute -top-2.5 right-6">
+                  <path d="M4 10V5a3 3 0 0 1 6 0v18a5 5 0 0 1-10 0V9" />
+                </svg>
                 <span className="text-[15px] font-semibold">{s.label}</span>
                 <span className="text-[52px] leading-none font-extrabold tracking-[-0.04em]">{s.value}</span>
                 <Badge className={`h-auto px-2.5 py-1.5 font-semibold ${s.pill}`}>{s.tag}</Badge>
@@ -124,7 +151,7 @@ export function ReviewerBoard({ projectId, projectName, firstName, batches }: { 
                 .map((s) => [s, b.videos.filter((v) => v.status === s).length] as const)
                 .filter(([, n]) => n)
                 .map(([s, n]) => `${n} ${words[s]}`)
-                .join(", ");
+                .join(" · ");
               return (
                 <motion.article
                   key={b.id}
@@ -139,6 +166,11 @@ export function ReviewerBoard({ projectId, projectName, firstName, batches }: { 
                     <svg width="100%" height="100%" viewBox="0 0 360 200" preserveAspectRatio="xMidYMid slice" fill="none" aria-hidden className="absolute inset-0">
                       <path d="M-20 160 C 80 60, 160 220, 250 110 S 360 40, 400 80" stroke={swoosh} strokeWidth="34" strokeLinecap="round" />
                     </svg>
+                    <span aria-hidden className="absolute top-1/2 left-1/2 flex size-14 -translate-1/2 items-center justify-center rounded-full bg-white shadow-[0_8px_20px_rgba(10,30,80,0.18)]">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="#15171C">
+                        <path d="M8 5l11 7-11 7z" />
+                      </svg>
+                    </span>
                     <div className="absolute top-3 left-3 flex gap-1.5">
                       <Badge className="h-auto bg-white px-2.5 py-1.5 font-semibold text-ink">{plural(b.videos.length, "video")}</Badge>
                       {b.isNew && <Badge className="h-auto bg-ink px-2.5 py-1.5 font-semibold text-lime">New</Badge>}
@@ -154,15 +186,25 @@ export function ReviewerBoard({ projectId, projectName, firstName, batches }: { 
                     </div>
                   </div>
                   <div className="flex items-center justify-between gap-3 rounded-[20px] bg-field py-2 pr-2 pl-3.5">
-                    <span className="text-[13px] text-muted">
-                      {b.editor} sent it {b.when}
+                    <span className="flex items-center gap-2 text-[13px] text-muted">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
+                        <circle cx="12" cy="8" r="4" />
+                        <path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6" />
+                      </svg>
+                      <span>
+                        {b.editor} <span aria-hidden>·</span>
+                        <span className="sr-only">sent it</span> {b.when}
+                      </span>
                     </span>
                     {b.openId && (
                       <Link
-                        href={`/projects/${projectId}/videos/${b.openId}`}
+                        href={`/projects/${projectId}/videos/${b.openId}${q}`}
                         className="flex min-h-11 items-center gap-1.5 rounded-full bg-brand px-4 text-sm font-semibold text-white hover:bg-brand-ink"
                       >
                         Open <span className="sr-only">{b.title}</span>
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                          <path d="M7 17L17 7M9 7h8v8" />
+                        </svg>
                       </Link>
                     )}
                   </div>

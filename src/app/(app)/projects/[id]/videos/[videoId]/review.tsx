@@ -2,11 +2,13 @@
 
 import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useOptimistic, useRef, useState, useTransition } from "react";
 import { Badge } from "@/components/ui/badge";
-import { clock, initials } from "@/lib/format";
+import { clock, initials, plural } from "@/lib/format";
 import { addNote, decide, setNoteFixed } from "../../../../actions";
 import { spring } from "../../../../motion";
+import { Thumb } from "../../thumb";
 import type { Playback } from "./page";
 
 type NoteStatus = "open" | "fixed" | "resolved";
@@ -28,6 +30,8 @@ export function Review({
   status,
   playback,
   notes,
+  editor,
+  doneHref,
   queue,
 }: {
   projectId: string;
@@ -37,9 +41,15 @@ export function Review({
   status: VideoStatus;
   playback: Playback;
   notes: Note[];
+  editor: string;
+  doneHref: string;
   queue: { id: string; title: string; status: VideoStatus; href: string }[];
 }) {
+  const router = useRouter();
   const video = useRef<HTMLVideoElement>(null);
+  const ask = useRef<HTMLDialogElement>(null);
+  const [message, setMessage] = useState("");
+  const [sub, setSub] = useState(playback.subtitles[0]?.lang ?? "off");
   const [now, setNow] = useState(0);
   const [duration, setDuration] = useState(0);
   const [active, setActive] = useState<string>();
@@ -67,11 +77,18 @@ export function Review({
       setState([id, v ? "resolved" : "open"]);
       return setNoteFixed(projectId, id, v);
     });
-  const choose = (d: "approved" | "revisions") =>
+  const choose = (d: "approved" | "revisions", note?: string) =>
     run(async () => {
       setDecision(d);
-      return decide(projectId, videoId, versionId, d);
+      const res = await decide(projectId, videoId, versionId, d, note);
+      // Last video in the batch decided: show the batch summary.
+      if (!res.error && queue.every((v) => v.id === videoId || v.status !== "pending")) router.push(doneHref);
+      return res;
     });
+  const pickSub = (lang: string) => {
+    setSub(lang);
+    for (const t of Array.from(video.current?.textTracks ?? [])) t.mode = t.language === lang ? "showing" : "disabled";
+  };
   const post = (e: React.FormEvent) => {
     e.preventDefault();
     const at = duration ? Math.round(now) : null;
@@ -138,13 +155,30 @@ export function Review({
                       ),
                   )}
               </div>
-              <div aria-hidden className="flex flex-wrap gap-4 text-xs text-muted">
-                {(["open", "fixed", "resolved"] as const).map((s) => (
-                  <span key={s} className="flex items-center gap-1.5 capitalize">
-                    <span className={`size-3 rounded-full border-2 ${marker[s]}`} />
-                    {s}
-                  </span>
-                ))}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div aria-hidden className="flex flex-wrap gap-4 text-xs text-muted">
+                  {(["open", "fixed", "resolved"] as const).map((s) => (
+                    <span key={s} className="flex items-center gap-1.5 capitalize">
+                      <span className={`size-3 rounded-full border-2 ${marker[s]}`} />
+                      {s}
+                    </span>
+                  ))}
+                </div>
+                {playback.subtitles.length > 0 && (
+                  <div role="group" aria-label="Subtitles" className="flex gap-1 rounded-full bg-field p-1">
+                    {[...playback.subtitles.map((s) => s.lang), "off"].map((lang) => (
+                      <button
+                        key={lang}
+                        type="button"
+                        aria-pressed={sub === lang}
+                        onClick={() => pickSub(lang)}
+                        className={`min-h-9 rounded-full px-3.5 text-[13px] font-bold ${sub === lang ? "bg-ink text-white" : ""}`}
+                      >
+                        {lang === "off" ? "Off" : lang.toUpperCase()}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -163,7 +197,7 @@ export function Review({
             </div>
             <button
               type="button"
-              onClick={() => choose("revisions")}
+              onClick={() => ask.current?.showModal()}
               disabled={decision === "revisions"}
               className="min-h-12 rounded-full border-2 border-ink bg-white px-5.5 text-[15px] font-semibold disabled:opacity-50"
             >
@@ -193,7 +227,7 @@ export function Review({
                     aria-current={q.id === videoId ? "page" : undefined}
                     className={`flex items-center gap-3 rounded-[20px] bg-white p-2.5 hover:bg-[#F7F9FD] ${q.id === videoId ? "ring-2 ring-brand ring-inset" : ""}`}
                   >
-                    <span aria-hidden className="h-12 w-18 flex-none rounded-xl bg-[#CFE0FF]" />
+                    <Thumb id={q.id} className="h-12 w-18 rounded-xl" />
                     <span className="flex min-w-0 flex-col gap-1">
                       <span className="truncate text-sm font-bold">
                         {i + 1}. {q.title}
@@ -231,6 +265,12 @@ export function Review({
               ))}
             </div>
           </div>
+
+          {fixed > 0 && (
+            <p className="text-sm leading-normal text-muted">
+              {editor} marks notes fixed as they work on v{version + 1}. Check each fixed note, then resolve it, or reopen it if it still needs work.
+            </p>
+          )}
 
           <form onSubmit={post} className="flex flex-col gap-2.5 rounded-[22px] bg-[#EEF3FB] p-3.5">
             <label htmlFor="note" className="flex items-center gap-2 text-[13px] font-semibold text-brand-ink">
@@ -335,6 +375,70 @@ export function Review({
           </div>
         </aside>
       </div>
+
+      <dialog
+        ref={ask}
+        aria-labelledby="ask-title"
+        // A click on the dimmed backdrop lands on the dialog itself: treat it as "Keep watching".
+        onClick={(e) => e.target === e.currentTarget && e.currentTarget.close()}
+        className="m-auto w-[min(100%-2rem,640px)] rounded-[32px] bg-white p-0 text-ink backdrop:bg-ink/55"
+      >
+        <form
+          method="dialog"
+          onSubmit={() => {
+            choose("revisions", message);
+            setMessage("");
+          }}
+          className="flex flex-col gap-4 p-7 sm:p-9"
+        >
+          <p className="flex items-center gap-2 text-sm text-muted">
+            {queue.find((v) => v.id === videoId)?.title} · v{version}
+            <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${chip.revisions[1]}`}>{chip.revisions[0]}</span>
+          </p>
+          <h2 id="ask-title" className="text-[32px] leading-tight font-extrabold tracking-[-0.03em]">
+            {open ? `Send ${plural(open, "open note")} to ${editor}?` : `Ask ${editor} for changes?`}
+          </h2>
+          <p className="leading-normal text-[#3D4555]">
+            {editor} gets a Telegram ping. The video moves to <strong>Changes asked</strong> until they upload v{version + 1}.
+          </p>
+          {open > 0 && (
+            <ul className="flex flex-col gap-2">
+              {notes
+                .filter((n) => states[n.id] === "open")
+                .map((n) => (
+                  <li key={n.id} className="flex items-start gap-3 rounded-[18px] bg-field px-3.5 py-3">
+                    <span className="rounded-full bg-[#E6EEFD] px-2.5 py-1 text-xs font-bold text-brand-ink tabular-nums">{n.ms === null ? "General" : clock(n.ms)}</span>
+                    <span className="text-[15px] leading-snug">{n.body}</span>
+                  </li>
+                ))}
+            </ul>
+          )}
+          <label htmlFor="ask-message" className="text-sm font-semibold text-[#3D4555]">
+            Message to {editor} {open > 0 && "(optional)"}
+          </label>
+          <textarea
+            id="ask-message"
+            rows={2}
+            maxLength={2000}
+            required={open === 0}
+            value={message}
+            onChange={(e) => setMessage(e.target.value)}
+            placeholder={open ? "e.g. Nearly there, just these" : "What should change?"}
+            className="field resize-y rounded-[18px] bg-field p-3.5 text-[15px]"
+          />
+          <div className="flex flex-wrap justify-end gap-3 border-t border-border pt-5">
+            <button type="button" onClick={() => ask.current?.close()} className="min-h-12 rounded-full bg-field px-5.5 text-[15px] font-semibold">
+              Keep watching
+            </button>
+            <button type="submit" className="flex min-h-12 items-center gap-2 rounded-full bg-brand px-5.5 text-[15px] font-bold text-white hover:bg-brand-ink">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z" />
+              </svg>
+              Send to {editor}
+            </button>
+          </div>
+        </form>
+      </dialog>
     </MotionConfig>
   );
 }

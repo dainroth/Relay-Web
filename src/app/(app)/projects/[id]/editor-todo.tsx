@@ -3,25 +3,24 @@
 import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useOptimistic, useState, useSyncExternalStore, useTransition } from "react";
+import { useOptimistic, useState, useTransition } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Progress } from "@/components/ui/progress";
 import { plural } from "@/lib/format";
 import { setNoteFixed } from "../../actions";
+import { HowItWorks, type Step } from "./how-it-works";
 import { RetryButton } from "./retry-button";
 import { Thumb } from "./thumb";
 
 export type Note = { id: string; time: string | null; body: string; by: string; fixed: boolean };
-export type Cut = { id: string; title: string; version: number; sentBack: string; notes: Note[] };
+export type Cut = { id: string; title: string; version: number; sentBack: string; message: string | null; notes: Note[] };
 type Upload = { videoId: string; versionId: string; title: string; progress_pct: number };
 
 const spring = { type: "spring", stiffness: 260, damping: 22 } as const;
 const rise = { hidden: { opacity: 0, y: 18 }, show: { opacity: 1, y: 0, transition: spring } };
 const stagger = { show: { transition: { staggerChildren: 0.07 } } };
-const HOWTO_KEY = "relay:editor-howto-dismissed";
-
-const steps = [
+const steps: Step[] = [
   { title: "You upload videos", hint: "A few cuts at once. We call that a batch.", tile: "bg-brand text-white", icon: "M12 15V4M7 9l5-5 5 5M5 20h14" },
   { title: "Reviewers leave notes", hint: "Telegram pings you when notes come in.", tile: "bg-[#E6EEFD] text-brand", icon: "M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" },
   { title: "You fix and upload again", hint: "Tick each note, upload v2. Until it’s Approved.", tile: "bg-lime text-ink", icon: "M5 12l5 5 9-10" },
@@ -37,56 +36,6 @@ function Ticker({ value }: { value: number }) {
         </motion.span>
       </AnimatePresence>
     </span>
-  );
-}
-
-// "How it works" strip; hidden for good once dismissed on this device.
-const onStorage = (cb: () => void) => {
-  window.addEventListener("storage", cb);
-  return () => window.removeEventListener("storage", cb);
-};
-
-function HowItWorks() {
-  // Hidden on the server and until the browser says it wasn't dismissed.
-  const stored = useSyncExternalStore(onStorage, () => localStorage.getItem(HOWTO_KEY), () => "1");
-  const [dismissed, setDismissed] = useState(false);
-  if (stored === "1" || dismissed) return null;
-
-  return (
-    <section aria-label="How it works" className="flex flex-wrap items-center gap-x-5 gap-y-4 rounded-[28px] bg-white px-6 py-5">
-      <h2 className="text-[15px] font-extrabold">How it works</h2>
-      <ol className="flex flex-[1_1_640px] flex-wrap items-center gap-x-4 gap-y-3">
-        {steps.map((s, i) => (
-          <li key={s.title} className="flex flex-[1_1_220px] items-center gap-3">
-            <span className={`relative flex size-12 flex-none items-center justify-center rounded-2xl ${s.tile}`}>
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                <path d={s.icon} />
-              </svg>
-              <span className="absolute -top-2 -right-2 flex size-5 items-center justify-center rounded-full bg-ink text-[11px] font-extrabold text-white">{i + 1}</span>
-            </span>
-            <span className="flex flex-col gap-0.5">
-              <span className="text-[15px] font-bold">{s.title}</span>
-              <span className="text-[13px] text-muted">{s.hint}</span>
-            </span>
-            {i < steps.length - 1 && (
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#9DBBF7" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden className="ml-auto hidden flex-none lg:block">
-                <path d="M5 12h14M13 6l6 6-6 6" />
-              </svg>
-            )}
-          </li>
-        ))}
-      </ol>
-      <button
-        type="button"
-        onClick={() => {
-          localStorage.setItem(HOWTO_KEY, "1");
-          setDismissed(true);
-        }}
-        className="min-h-11 rounded-full bg-field px-5 text-sm font-bold hover:bg-[#E6EEFD]"
-      >
-        Got it
-      </button>
-    </section>
   );
 }
 
@@ -135,7 +84,7 @@ export function EditorTodo({
 
   return (
     <MotionConfig reducedMotion="user">
-      <HowItWorks />
+      <HowItWorks steps={steps} storageKey="relay:editor-howto-dismissed" />
 
       <section className="relative flex flex-wrap items-center gap-8 overflow-hidden rounded-[36px] bg-brand px-8 py-12 text-white sm:px-14">
         <svg width="520" height="320" viewBox="0 0 480 300" fill="none" aria-hidden className="absolute -right-24 -bottom-24">
@@ -206,6 +155,7 @@ export function EditorTodo({
                       <div className="flex flex-col gap-0.5">
                         <h3 className="text-xl font-bold tracking-tight">{c.title}</h3>
                         {c.sentBack && <span className="text-sm text-muted">{c.sentBack}</span>}
+                        {c.message && <q className="mt-1.5 rounded-2xl bg-field px-3.5 py-2.5 text-sm leading-snug">{c.message}</q>}
                       </div>
                       <motion.span key={String(all)} initial={{ scale: 0.8 }} animate={{ scale: 1 }} transition={spring}>
                         <Badge className={`h-auto px-2.5 py-1.5 font-bold ${all ? "bg-lime text-ink" : "bg-[#FFE8D6] text-[#9A3F00]"}`}>

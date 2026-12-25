@@ -17,7 +17,7 @@ type VideoRow = {
   id: string;
   title: string;
   status: Status;
-  review_batches: { project_id: string; title: string; videos: { id: string; title: string; status: Status; position: number }[] };
+  review_batches: { id: string; project_id: string; title: string; users: { full_name: string | null } | null; videos: { id: string; title: string; status: Status; position: number; deleted_at: string | null }[] };
   video_versions: {
     id: string;
     version_num: number;
@@ -61,7 +61,7 @@ async function Video({ params, searchParams }: Pick<PageProps<"/projects/[id]/vi
     supabase
       .from("videos")
       .select(
-        `id, title, status, review_batches!inner(project_id, title, videos(id, title, status, position)),
+        `id, title, status, review_batches!inner(id, project_id, title, users(full_name), videos(id, title, status, position, deleted_at)),
          video_versions(id, version_num, note_to_reviewer, video_uploads(state, progress_pct, error),
            comments(id, body, timestamp_ms, created_at, users(full_name),
              comment_status_changes(status, changed_at, users(full_name)),
@@ -102,14 +102,15 @@ async function Video({ params, searchParams }: Pick<PageProps<"/projects/[id]/vi
       };
     });
 
-  const queue = video.review_batches.videos.toSorted((a, b) => a.position - b.position);
+  const queue = video.review_batches.videos.filter((v) => !v.deleted_at).toSorted((a, b) => a.position - b.position);
   const here = queue.findIndex((v) => v.id === video.id);
-  const href = (v?: { id: string }) => v && `/projects/${id}/videos/${v.id}`;
+  const q = realRole === "admin" && as === "reviewer" ? "?as=reviewer" : ""; // keeps an admin's preview on every link
+  const href = (v?: { id: string }) => v && `/projects/${id}/videos/${v.id}${q}`;
 
   return (
     <>
       <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-2 text-sm text-muted">
-        <Link href={`/projects/${id}${editorView && realRole === "admin" ? "?as=editor" : ""}`} className="hover:text-ink">
+        <Link href={`/projects/${id}${editorView && realRole === "admin" ? "?as=editor" : q}`} className="hover:text-ink">
           {editorView ? "My to-do" : video.review_batches.title}
         </Link>
         <span aria-hidden>/</span>
@@ -164,6 +165,8 @@ async function Video({ params, searchParams }: Pick<PageProps<"/projects/[id]/vi
             status={video.status}
             playback={playback.data}
             notes={notes}
+            editor={video.review_batches.users?.full_name?.split(/\s+/)[0] ?? "the editor"}
+            doneHref={`/projects/${id}/batches/${video.review_batches.id}${q}`}
             queue={queue.map((v) => ({ id: v.id, title: v.title, status: v.status, href: href(v)! }))}
           />
         )

@@ -8,7 +8,10 @@ async function HeaderEnd() {
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  const { data } = await supabase.from("projects").select("id, name, color, user_roles(user_id, roles(name))");
+  const [{ data }, { data: me }] = await Promise.all([
+    supabase.from("projects").select("id, name, color, user_roles(user_id, roles(name))"),
+    supabase.from("users").select("telegram_username").eq("id", user?.id ?? "").maybeSingle(),
+  ]);
   const projects = (data ?? []).map((p) => ({
     id: p.id as string,
     name: p.name as string,
@@ -26,7 +29,7 @@ async function HeaderEnd() {
         .join("")
     : name.slice(0, 2).toUpperCase();
 
-  return <ProjectNav projects={projects} name={name} email={user?.email ?? ""} initials={initials} />;
+  return <ProjectNav projects={projects} name={name} email={user?.email ?? ""} initials={initials} telegram={!!me?.telegram_username} />;
 }
 
 export default function AppLayout({ children }: LayoutProps<"/">) {

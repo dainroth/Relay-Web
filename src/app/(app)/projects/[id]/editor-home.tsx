@@ -12,7 +12,7 @@ type VideoRow = {
     id: string;
     version_num: number;
     video_uploads: Upload | null;
-    review_decisions: { created_at: string; users: { full_name: string | null } | null }[];
+    review_decisions: { created_at: string; message: string | null; users: { full_name: string | null } | null }[];
     comments: {
       id: string;
       body: string;
@@ -34,7 +34,7 @@ export async function EditorHome({ projectId, firstName }: { projectId: string; 
     .select(
       `id, title, status, review_batches!inner(project_id, title),
        video_versions(id, version_num, video_uploads(state, progress_pct, error),
-         review_decisions(created_at, users(full_name)),
+         review_decisions(created_at, message, users(full_name)),
          comments(id, body, timestamp_ms, users(full_name), comment_status_changes(status, changed_at)))`,
     )
     .eq("review_batches.project_id", projectId)
@@ -56,6 +56,7 @@ export async function EditorHome({ projectId, firstName }: { projectId: string; 
       sentBack: [review_batches.title, [decision?.users?.full_name && `sent back by ${decision.users.full_name}`, ago(decision?.created_at)].filter(Boolean).join(" ")]
         .filter(Boolean)
         .join(" · "),
+      message: decision?.message ?? null,
       notes: latest.comments
         .toSorted((a, b) => (a.timestamp_ms ?? 1e12) - (b.timestamp_ms ?? 1e12)) // general notes (no time) last
         .map((c) => ({
