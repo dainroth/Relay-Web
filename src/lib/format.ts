@@ -10,6 +10,15 @@ export function ago(iso?: string | null) {
   return "just now";
 }
 
+// "3 days", "1 hour": how long something has been waiting.
+export function lasted(iso: string) {
+  const s = (Date.now() - Date.parse(iso)) / 1000;
+  for (const [unit, sec] of [["day", 86400], ["hour", 3600], ["minute", 60]] as const) {
+    if (s >= sec) return plural(Math.floor(s / sec), unit);
+  }
+  return "less than a minute";
+}
+
 export const within = (iso: string, ms: number) => Date.now() - Date.parse(iso) < ms;
 
 // 102000 → "01:42"

@@ -5,6 +5,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { callApi } from "@/lib/api";
 import { createClient } from "@/lib/supabase/server";
+import type { NoteStatus } from "./projects/[id]/note-status";
 
 export type CreateProjectState = {
   error?: string;
@@ -52,9 +53,9 @@ export async function retryUpload(_: { error?: string }, formData: FormData): Pr
   return {};
 }
 
-// Editor to-do: tick a reviewer note off (or back on). The API checks membership.
-export async function setNoteFixed(projectId: string, commentId: string, fixed: boolean): Promise<{ error?: string }> {
-  const { error } = await callApi(`/api/comments/${commentId}`, { resolved: fixed }, "PATCH");
+// Editors move notes between open and fixed; reviewers resolve and reopen them. The API checks the role.
+export async function setNoteStatus(projectId: string, commentId: string, status: NoteStatus): Promise<{ error?: string }> {
+  const { error } = await callApi(`/api/comments/${commentId}`, { status }, "PATCH");
   if (!error) revalidatePath(`/projects/${projectId}`, "layout"); // the to-do and every video page under it
   return { error };
 }
@@ -62,6 +63,13 @@ export async function setNoteFixed(projectId: string, commentId: string, fixed: 
 // Review page. The API checks the caller's role and that the version is ready.
 export async function addNote(projectId: string, versionId: string, body: string, timestampMs: number | null): Promise<Result> {
   const { error } = await callApi("/api/comments", { versionId, body, timestampMs });
+  if (!error) revalidatePath(`/projects/${projectId}`, "layout");
+  return { error };
+}
+
+// Reply under a note. The API and database check the caller is a member of the project.
+export async function addReply(projectId: string, versionId: string, noteId: string, body: string): Promise<Result> {
+  const { error } = await callApi("/api/comments", { versionId, parentId: noteId, body });
   if (!error) revalidatePath(`/projects/${projectId}`, "layout");
   return { error };
 }
@@ -121,6 +129,13 @@ export async function sendBatch(projectId: string, batchId: string): Promise<Res
   return { error };
 }
 
+// Changes the signed-in person's own display name.
+export async function saveName(fullName: string): Promise<Result> {
+  const { error } = await callApi("/api/me", { fullName }, "PATCH");
+  if (!error) revalidatePath("/", "layout"); // the name shows on every page
+  return { error };
+}
+
 // Team page. The API checks the caller is an admin of the project and validates every field.
 type Result = { error?: string };
 
@@ -133,6 +148,20 @@ export async function inviteByEmail(_: Result & { sent?: string }, formData: For
   return { sent: data?.joined ? `${email} already has an account and joined now.` : `Invite saved for ${email}.` };
 }
 
+// The old link stops working; the team page then shows a new one.
+export async function resetInviteLink(projectId: string, role: "reviewer" | "editor"): Promise<Result> {
+  const { error } = await callApi(`/api/projects/${projectId}/invites`, { role }, "DELETE");
+  if (!error) revalidatePath(`/projects/${projectId}/team`);
+  return { error };
+}
+
+// The API refuses if the message may already have reached Telegram.
+export async function retryMessage(_: Result, formData: FormData): Promise<Result> {
+  const { error } = await callApi(`/api/notifications/${formData.get("notificationId")}/retry`);
+  revalidatePath(`/projects/${formData.get("projectId")}`); // a refusal means the list was out of date
+  return { error };
+}
+
 export async function cancelInvite(projectId: string, inviteId: string): Promise<Result> {
   const { error } = await callApi(`/api/invites/${inviteId}`, undefined, "DELETE");
   if (!error) revalidatePath(`/projects/${projectId}/team`);
@@ -142,6 +171,35 @@ export async function cancelInvite(projectId: string, inviteId: string): Promise
 export async function saveTelegram(projectId: string, userId: string, telegramUsername: string): Promise<Result> {
   const { error } = await callApi(`/api/projects/${projectId}/members/${userId}`, { telegramUsername }, "PATCH");
   if (!error) revalidatePath(`/projects/${projectId}/team`);
+  return { error };
+}
+
+// The API also refuses to demote or remove the last admin.
+export async function setRole(projectId: string, userId: string, role: "admin" | "editor" | "reviewer"): Promise<Result> {
+  const { error } = await callApi(`/api/projects/${projectId}/members/${userId}`, { role }, "PATCH");
+  if (!error) revalidatePath("/", "layout"); // roles decide the header and every page
+  return { error };
+}
+
+export async function removeMember(projectId: string, userId: string): Promise<Result> {
+  const { error } = await callApi(`/api/projects/${projectId}/members/${userId}`, undefined, "DELETE");
+  if (error) return { error };
+  revalidatePath("/", "layout");
+  const supabase = await createClient();
+  const { data } = await supabase.auth.getUser();
+  if (data.user?.id === userId) redirect("/"); // they just left this project
+  return {};
+}
+
+export async function sendTelegramTest(projectId: string): Promise<Result> {
+  const { error } = await callApi(`/api/projects/${projectId}/telegram`);
+  revalidatePath("/", "layout"); // a failed test changes the status too
+  return { error };
+}
+
+export async function disconnectTelegram(projectId: string): Promise<Result> {
+  const { error } = await callApi(`/api/projects/${projectId}/telegram`, undefined, "DELETE");
+  if (!error) revalidatePath("/", "layout");
   return { error };
 }
 

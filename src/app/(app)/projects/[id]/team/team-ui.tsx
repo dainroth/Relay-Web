@@ -1,7 +1,7 @@
 "use client";
 
-import { useActionState, useState, useTransition } from "react";
-import { cancelInvite, inviteByEmail, saveTelegram, setNotification } from "../../../actions";
+import { useActionState, useRef, useState, useTransition } from "react";
+import { cancelInvite, inviteByEmail, removeMember, resetInviteLink, saveTelegram, setNotification, setRole } from "../../../actions";
 
 export type Role = "editor" | "reviewer" | "admin";
 export const roleBadge: Record<Role, string> = {
@@ -23,12 +23,15 @@ export function InvitePanel({
 }: {
   projectId: string;
   origin: string;
-  links: Record<"reviewer" | "editor" | "admin", string | null>;
+  links: Record<"reviewer" | "editor", string | null>;
   pending: Pending[];
   loadError?: string;
 }) {
-  const [role, setRole] = useState<"reviewer" | "editor" | "admin">("reviewer");
+  const [role, setRole] = useState<"reviewer" | "editor">("reviewer");
   const [copied, setCopied] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const [resetting, startReset] = useTransition();
+  const [resetMessage, setResetMessage] = useState<{ text: string; bad?: boolean }>();
   const [state, action, sending] = useActionState(inviteByEmail, {});
   const [cancelling, startCancel] = useTransition();
   const [cancelError, setCancelError] = useState<string>();
@@ -48,8 +51,8 @@ export function InvitePanel({
         <span id="invite-role-label" className="text-[13px] font-semibold text-muted">
           People who join with the link are
         </span>
-        <div role="radiogroup" aria-labelledby="invite-role-label" className="grid grid-cols-3 gap-1 rounded-full bg-white p-1">
-          {(["reviewer", "editor", "admin"] as const).map((r) => (
+        <div role="radiogroup" aria-labelledby="invite-role-label" className="grid grid-cols-2 gap-1 rounded-full bg-white p-1">
+          {(["reviewer", "editor"] as const).map((r) => (
             <button
               key={r}
               role="radio"
@@ -57,6 +60,8 @@ export function InvitePanel({
               onClick={() => {
                 setRole(r);
                 setCopied(false);
+                setAsking(false);
+                setResetMessage(undefined);
               }}
               className={`min-h-10 cursor-pointer rounded-full px-3.5 text-[13px] font-bold capitalize ${role === r ? "bg-ink text-white" : "text-ink"}`}
             >
@@ -97,19 +102,55 @@ export function InvitePanel({
         >
           {copied ? "Copied" : "Copy link"}
         </button>
+        <button disabled={!url || asking} onClick={() => setAsking(true)} className="min-h-[50px] cursor-pointer rounded-[14px] bg-white px-[18px] text-[15px] font-extrabold disabled:cursor-not-allowed disabled:opacity-50">
+          Reset link
+        </button>
       </div>
+      {asking && (
+        <div role="alertdialog" aria-label={`Reset the ${role} link?`} className="flex flex-wrap items-center gap-3 rounded-[22px] bg-[#FFEDEB] px-4 py-3">
+          <p className="flex-[1_1_260px] text-sm leading-snug">
+            <strong>Reset the {role} link?</strong> The old one stops working right away. People who haven’t joined yet need the new one.
+          </p>
+          <button onClick={() => setAsking(false)} className="min-h-10 cursor-pointer rounded-full bg-white px-4 text-[13px] font-bold">
+            Keep it
+          </button>
+          <button
+            disabled={resetting}
+            onClick={() =>
+              startReset(async () => {
+                const { error } = await resetInviteLink(projectId, role);
+                setResetMessage(error ? { text: error, bad: true } : { text: "New link ready. The old one no longer works." });
+                setAsking(false);
+                setCopied(false);
+              })
+            }
+            className="min-h-10 cursor-pointer rounded-full bg-[#B42318] px-4 text-[13px] font-bold text-white disabled:opacity-60"
+          >
+            {resetting ? "Resetting…" : "Reset link"}
+          </button>
+        </div>
+      )}
+      {resetMessage && (
+        <p role="status" className={`text-sm font-semibold ${resetMessage.bad ? "text-[#B42318]" : "text-[#3A5A00]"}`}>
+          {resetMessage.text}
+        </p>
+      )}
 
-      <form action={action} className="flex gap-2">
+      <form action={action} className="flex flex-wrap gap-2">
         <input type="hidden" name="projectId" value={projectId} />
-        <input type="hidden" name="role" value={role} />
         <input
           type="email"
           name="email"
           required
           placeholder="Or invite by email: name@team.com"
           aria-label="Email to invite"
-          className="field min-h-[50px] min-w-0 flex-1 rounded-[14px] bg-white px-3.5 text-[15px] font-semibold"
+          className="field min-h-[50px] min-w-0 flex-[1_1_240px] rounded-[14px] bg-white px-3.5 text-[15px] font-semibold"
         />
+        <select name="role" aria-label="Role for the email invite" className="field min-h-[50px] cursor-pointer rounded-[14px] bg-white px-3.5 text-[15px] font-semibold">
+          <option value="reviewer">Reviewer</option>
+          <option value="editor">Editor</option>
+          <option value="admin">Admin</option>
+        </select>
         <button disabled={sending} className="min-h-[50px] cursor-pointer rounded-[14px] bg-ink px-5 text-[15px] font-extrabold text-white disabled:opacity-70">
           {sending ? "Sending…" : "Send invite"}
         </button>
@@ -142,7 +183,7 @@ export function InvitePanel({
           ))}
         </div>
       )}
-      <p className="text-xs text-muted">The link works for 7 days. New people get their role from the link, and you can change it later.</p>
+      <p className="text-xs text-muted">The link works for 7 days. New people get their role from the link, and you can change it later. Admins can only be invited by email.</p>
     </div>
   );
 }
@@ -172,14 +213,37 @@ export function Members({ projectId, members }: { projectId: string; members: Me
         {members
           .filter((m) => filter === "all" || m.role === filter)
           .map((m) => (
-            <MemberRow key={m.id} projectId={projectId} member={m} />
+            <MemberRow key={m.id} projectId={projectId} member={m} lastAdmin={m.role === "admin" && count("admin") === 1} />
           ))}
       </ul>
     </>
   );
 }
 
-function MemberRow({ projectId, member: m }: { projectId: string; member: Member }) {
+const can: Record<Role, string> = {
+  admin: "manage the team and Telegram, and do everything editors and reviewers can",
+  editor: "upload videos and fix notes, but not approve videos or manage the team",
+  reviewer: "leave notes and approve videos, but not upload or manage the team",
+};
+
+function MemberRow({ projectId, member: m, lastAdmin }: { projectId: string; member: Member; lastAdmin: boolean }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [ask, setAsk] = useState<Role | "remove">("remove");
+  const [changeError, setChangeError] = useState<string>();
+  const [changing, startChange] = useTransition();
+  const who = m.you ? "you" : m.name;
+
+  const open = (what: Role | "remove") => {
+    setAsk(what);
+    setChangeError(undefined);
+    dialog.current?.showModal();
+  };
+  const confirm = () =>
+    startChange(async () => {
+      const { error } = ask === "remove" ? await removeMember(projectId, m.id) : await setRole(projectId, m.id, ask);
+      setChangeError(error);
+      if (!error) dialog.current?.close();
+    });
   const [value, setValue] = useState(m.telegram ? `@${m.telegram}` : "");
   const [error, setError] = useState<string>();
   const [saving, startSave] = useTransition();
@@ -214,13 +278,74 @@ function MemberRow({ projectId, member: m }: { projectId: string; member: Member
           {error ?? (saving ? "Saving…" : has ? "Used for @mentions in the group" : "No username: won’t be @mentioned")}
         </span>
       </label>
-      <span className={`shrink-0 rounded-full px-3.5 py-2 text-[13px] font-bold capitalize ${roleBadge[m.role]}`}>{m.role}</span>
+      <div className="flex flex-col gap-1">
+        <div className="flex items-center gap-2">
+          <select
+            value={m.role}
+            disabled={lastAdmin}
+            onChange={(e) => open(e.target.value as Role)}
+            aria-label={`Role of ${m.name}`}
+            className={`min-h-10 cursor-pointer rounded-full px-3.5 text-[13px] font-bold disabled:cursor-not-allowed ${roleBadge[m.role]}`}
+          >
+            {(["admin", "editor", "reviewer"] as const).map((r) => (
+              <option key={r} value={r} className="bg-white text-ink">
+                {r[0].toUpperCase() + r.slice(1)}
+              </option>
+            ))}
+          </select>
+          <button
+            disabled={lastAdmin}
+            onClick={() => open("remove")}
+            aria-label={`Remove ${m.name}`}
+            className="min-h-10 cursor-pointer rounded-full bg-field px-3.5 text-[13px] font-bold text-[#B42318] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            Remove
+          </button>
+        </div>
+        {lastAdmin && <span className="text-xs font-semibold text-muted">Only admin: add another first</span>}
+      </div>
+
+      <dialog
+        ref={dialog}
+        aria-labelledby={`confirm-${m.id}`}
+        onClick={(e) => e.target === e.currentTarget && e.currentTarget.close()}
+        className="m-auto w-[min(100%-2rem,560px)] rounded-[32px] bg-white p-0 text-ink backdrop:bg-ink/55"
+      >
+        <div className="flex flex-col gap-4 p-7">
+          <h2 id={`confirm-${m.id}`} className="text-[26px] leading-tight font-extrabold tracking-tight">
+            {ask === "remove" ? `Remove ${who} from this project?` : `Make ${who} ${ask === "reviewer" ? "a" : "an"} ${ask}?`}
+          </h2>
+          <p className="leading-normal text-[#3D4555]">
+            {ask === "remove"
+              ? `${m.you ? "You" : "They"} lose access right away. Notes, replies and videos stay. Reset the invite links too if they shouldn’t be able to join again.`
+              : `${m.you ? "You" : "They"} will be able to ${can[ask]}.`}
+          </p>
+          {changeError && (
+            <p role="alert" className="text-sm font-semibold text-[#B42318]">
+              {changeError}
+            </p>
+          )}
+          <div className="flex flex-wrap justify-end gap-3 border-t border-border pt-5">
+            <button type="button" onClick={() => dialog.current?.close()} className="min-h-12 cursor-pointer rounded-full bg-field px-5.5 text-[15px] font-semibold">
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={changing}
+              onClick={confirm}
+              className={`min-h-12 cursor-pointer rounded-full px-5.5 text-[15px] font-bold disabled:cursor-wait disabled:opacity-70 ${ask === "remove" ? "bg-[#B42318] text-white" : "bg-lime"}`}
+            >
+              {changing ? "Saving…" : ask === "remove" ? "Remove" : "Change role"}
+            </button>
+          </div>
+        </div>
+      </dialog>
     </li>
   );
 }
 
 const events = [
-  ["batch_ready", "New batch ready", "One message per batch, when the editor clicks Send for review"],
+  ["batch_ready", "New batch ready", "One message per batch, when the editor clicks Upload and send"],
   ["revisions_requested", "Changes asked", "Mentions the editor"],
   ["approved", "Approved", "Tells editor and marketing"],
   ["new_comment", "New comments", "Bundled, at most every 5 min"],

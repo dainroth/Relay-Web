@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
+import { plural } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
 import { JoinForm } from "./join-form";
 
@@ -12,7 +13,6 @@ type ProjectRow = {
   review_batches: { videos: { status: "pending" | "revisions" | "approved" }[] }[];
 };
 
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 export default function HomePage() {
   return (
@@ -77,7 +77,7 @@ async function Projects() {
               <div className="flex flex-wrap gap-2 text-[15px] font-semibold">
                 <span className="rounded-full bg-field px-4 py-2">{plural(open, "open batch")}</span>
                 {inReview > 0 && <span className="rounded-full bg-[#E6EEFD] px-4 py-2 text-brand-ink">{inReview} In review</span>}
-                {changes > 0 && <span className="rounded-full bg-[#FFE8D6] px-4 py-2 text-[#9A3F00]">{changes} Changes asked</span>}
+                {changes > 0 && <span className="rounded-full bg-[#FFE8D6] px-4 py-2 text-[#9A3F00]">{plural(changes, "video needs", "videos need")} changes</span>}
               </div>
               <Link
                 href={`/projects/${p.id}`}

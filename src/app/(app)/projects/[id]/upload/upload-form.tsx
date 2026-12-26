@@ -55,6 +55,14 @@ export function UploadForm({ projectId }: { projectId: string }) {
     setRows((xs) => xs.map((x) => (x.key === key ? { ...x, ...p } : x)));
   const invalid = rows.filter((r) => r.state === "invalid").length;
   const failed = rows.filter((r) => r.state === "failed").length;
+  // What still has to happen before the batch can be sent; shown on the disabled button.
+  const missing = !rows.length
+    ? "Add a video first"
+    : invalid
+      ? `Fix ${invalid === 1 ? "1 file" : `${invalid} files`} first`
+      : !title.trim()
+        ? "Add a batch title first"
+        : undefined;
 
   function add(files: FileList | null) {
     setError(undefined);
@@ -165,8 +173,7 @@ export function UploadForm({ projectId }: { projectId: string }) {
 
   async function start(e: React.FormEvent) {
     e.preventDefault();
-    if (!rows.length) return setError("Add at least one video.");
-    if (invalid) return;
+    if (missing) return; // Enter in the title field can still submit
     setError(undefined);
     setPhase("uploading");
     const res = await createBatch(
@@ -502,13 +509,13 @@ export function UploadForm({ projectId }: { projectId: string }) {
                   >
                     Send the rest
                   </button>
-                ) : invalid > 0 ? (
+                ) : missing ? (
                   <button
                     type="button"
                     disabled
                     className="min-h-14 rounded-full bg-[#DCE2EC] px-7 text-[17px] font-bold text-[#7A8599]"
                   >
-                    Fix {invalid === 1 ? "1 file" : `${invalid} files`} first
+                    {missing}
                   </button>
                 ) : (
                   <button

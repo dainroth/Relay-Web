@@ -31,7 +31,7 @@ export async function ReviewerHome({ projectId, projectName }: { projectId: stri
   if (error) throw error;
 
   let approvedThisWeek = 0;
-  const batches: Batch[] = (data as unknown as BatchRow[]).map((b) => {
+  const batches: Batch[] = (data as unknown as BatchRow[]).filter((b) => b.videos.length).map((b) => {
     const videos = b.videos
       .toSorted((x, y) => x.position - y.position)
       .map((v) => {

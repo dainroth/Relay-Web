@@ -8,12 +8,13 @@ import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Progress } from "@/components/ui/progress";
 import { plural } from "@/lib/format";
-import { setNoteFixed } from "../../actions";
+import { setNoteStatus } from "../../actions";
 import { HowItWorks, type Step } from "./how-it-works";
+import { StatusChip, type NoteStatus } from "./note-status";
 import { RetryButton } from "./retry-button";
 import { Thumb } from "./thumb";
 
-export type Note = { id: string; time: string | null; body: string; by: string; fixed: boolean };
+export type Note = { id: string; time: string | null; body: string; by: string; status: NoteStatus };
 export type Cut = { id: string; title: string; version: number; sentBack: string; message: string | null; notes: Note[] };
 type Upload = { videoId: string; versionId: string; title: string; progress_pct: number };
 
@@ -59,23 +60,23 @@ export function EditorTodo({
   const as = useSearchParams().get("as"); // an admin previewing this screen keeps ?as=editor
   const q = as ? `?as=${as}` : "";
   const watch = (videoId: string) => `/projects/${projectId}/videos/${videoId}${q}`;
-  const [fixed, setFixed] = useOptimistic(
-    Object.fromEntries(cuts.flatMap((c) => c.notes.map((n) => [n.id, n.fixed]))),
-    (s, [id, v]: [string, boolean]) => ({ ...s, [id]: v }),
+  const [states, setState] = useOptimistic(
+    Object.fromEntries(cuts.flatMap((c) => c.notes.map((n) => [n.id, n.status]))),
+    (s, [id, v]: [string, NoteStatus]) => ({ ...s, [id]: v }),
   );
   const [error, setError] = useState<string>();
   const [, startTransition] = useTransition();
 
-  const toggle = (id: string, v: boolean) => {
+  const toggle = (id: string, v: NoteStatus) => {
     setError(undefined);
     startTransition(async () => {
-      setFixed([id, v]);
-      const res = await setNoteFixed(projectId, id, v);
+      setState([id, v]);
+      const res = await setNoteStatus(projectId, id, v);
       if (res.error) setError(res.error);
     });
   };
 
-  const open = cuts.flatMap((c) => c.notes).filter((n) => !fixed[n.id]).length;
+  const open = cuts.flatMap((c) => c.notes).filter((n) => states[n.id] === "open").length;
   const stats = [
     { label: "Notes to fix", value: open, tag: "Changes asked", card: "bg-white", pill: "bg-[#FFE8D6] text-[#9A3F00]", rotate: -3, place: "" },
     { label: "Waiting on review", value: waiting.length, tag: "In review", card: "bg-white", pill: "bg-[#E6EEFD] text-brand-ink", rotate: 2, place: "sm:mt-5" },
@@ -145,7 +146,7 @@ export function EditorTodo({
           {cuts.length === 0 && <p className="rounded-[28px] bg-white p-6 text-muted">No notes waiting. When a reviewer asks for changes, the video shows up here.</p>}
           <motion.div variants={stagger} initial="hidden" animate="show" className="flex flex-col gap-4">
             {cuts.map((c) => {
-              const done = c.notes.filter((n) => fixed[n.id]).length;
+              const done = c.notes.filter((n) => states[n.id] !== "open").length;
               const all = done === c.notes.length;
               return (
                 <motion.article key={c.id} variants={rise} layout className="flex gap-5 rounded-[30px] bg-white p-4 sm:p-5">
@@ -159,24 +160,28 @@ export function EditorTodo({
                       </div>
                       <motion.span key={String(all)} initial={{ scale: 0.8 }} animate={{ scale: 1 }} transition={spring}>
                         <Badge className={`h-auto px-2.5 py-1.5 font-bold ${all ? "bg-lime text-ink" : "bg-[#FFE8D6] text-[#9A3F00]"}`}>
-                          {all ? `Ready for v${c.version + 1}` : `${done} of ${c.notes.length} fixed`}
+                          {all ? `Ready for v${c.version + 1}` : `${done} of ${c.notes.length} done`}
                         </Badge>
                       </motion.span>
                     </div>
                     <ul className="flex flex-col gap-1.5">
                       {c.notes.map((n) => (
-                        <motion.li key={n.id} animate={{ backgroundColor: fixed[n.id] ? "#F2FBDF" : "#F4F6FA" }} className="rounded-2xl">
+                        <motion.li key={n.id} animate={{ backgroundColor: states[n.id] !== "open" ? "#F2FBDF" : "#F4F6FA" }} className="rounded-2xl">
                           <label className="flex min-h-12 cursor-pointer items-center gap-3 px-3 py-2">
-                            <motion.span animate={{ scale: fixed[n.id] ? [1, 1.3, 1] : 1 }} transition={{ duration: 0.3 }} className="flex">
+                            <motion.span animate={{ scale: states[n.id] !== "open" ? [1, 1.3, 1] : 1 }} transition={{ duration: 0.3 }} className="flex">
                               <Checkbox
-                                checked={fixed[n.id]}
-                                onCheckedChange={(v) => toggle(n.id, v)}
+                                checked={states[n.id] !== "open"}
+                                disabled={states[n.id] === "resolved"} // only a reviewer can reopen it
+                                onCheckedChange={(v) => toggle(n.id, v ? "fixed" : "open")}
                                 className="size-[22px] rounded-[7px] border-2 border-input bg-white data-checked:border-lime data-checked:bg-lime data-checked:text-ink"
                               />
                             </motion.span>
-                            {n.time && <Badge className="h-auto bg-[#E6EEFD] px-2 py-1 font-bold text-brand-ink tabular-nums">{n.time}</Badge>}
-                            <span className={`min-w-0 flex-1 text-[15px] transition-colors ${fixed[n.id] ? "text-muted line-through" : ""}`}>{n.body}</span>
-                            <span className="text-xs text-muted">{n.by}</span>
+                            <Badge className={`h-auto px-2 py-1 font-bold tabular-nums ${n.time ? "bg-[#E6EEFD] text-brand-ink" : "bg-[#F1F1F4] text-[#4A4F5C]"}`}>{n.time ?? "Whole video"}</Badge>
+                            <span className={`min-w-0 flex-1 text-[15px] transition-colors ${states[n.id] !== "open" ? "text-muted line-through" : ""}`}>{n.body}</span>
+                            <span className="flex flex-none flex-col items-end gap-1">
+                              <span className="text-xs text-muted">{n.by}</span>
+                              <StatusChip status={states[n.id]} />
+                            </span>
                           </label>
                         </motion.li>
                       ))}

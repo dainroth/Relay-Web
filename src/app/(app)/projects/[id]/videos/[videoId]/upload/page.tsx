@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 import { clock } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
+import type { NoteStatus } from "../../../note-status";
 import { NewVersionForm } from "./new-version-form";
 
 export const metadata: Metadata = { title: "Upload new version · Relay" };
@@ -20,7 +21,7 @@ type VideoRow = {
       body: string;
       timestamp_ms: number | null;
       users: { full_name: string | null } | null;
-      comment_status_changes: { status: string; changed_at: string }[];
+      comment_status_changes: { status: NoteStatus; changed_at: string }[];
     }[];
   }[];
 };
@@ -90,7 +91,7 @@ async function NewVersion({ params }: Pick<PageProps<"/projects/[id]/videos/[vid
           body: c.body,
           time: c.timestamp_ms === null ? null : clock(c.timestamp_ms),
           by: first(c.users?.full_name) || "Reviewer",
-          fixed: (latestBy(c.comment_status_changes, (s) => s.changed_at)?.status ?? "open") !== "open",
+          status: latestBy(c.comment_status_changes, (s) => s.changed_at)?.status ?? "open",
         }))}
     />
   );

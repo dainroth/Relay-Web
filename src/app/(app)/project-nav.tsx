@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useParams, usePathname, useSearchParams } from "next/navigation";
+import { Suspense, use, useRef, useSyncExternalStore } from "react";
 import { logout } from "../(auth)/actions";
 import {
   DropdownMenu,
@@ -12,6 +13,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { NameForm } from "./name-form";
+import { telegramLabel, telegramStyle, type TelegramStatuses } from "./telegram-status";
 
 type Project = { id: string; name: string; color: string; role: string };
 
@@ -27,8 +30,38 @@ const views = [
   ["reviewer", "Reviewer screens", "Watch, leave notes, approve"],
 ];
 
+// Next's links change the #section without a hashchange event; the browser's navigation API reports both.
+const onHash = (update: () => void) => {
+  // Next changes the URL while React is still committing, when updates aren't allowed yet, so wait a moment.
+  const cb = () => queueMicrotask(update);
+  const nav = (window as { navigation?: EventTarget }).navigation;
+  nav?.addEventListener("currententrychange", cb);
+  window.addEventListener("hashchange", cb);
+  window.addEventListener("popstate", cb);
+  return () => {
+    nav?.removeEventListener("currententrychange", cb);
+    window.removeEventListener("hashchange", cb);
+    window.removeEventListener("popstate", cb);
+  };
+};
+
 // Inside a project: switcher, admin nav and role. Everywhere: the account menu.
-export function ProjectNav({ projects, name, email, initials, telegram }: { projects: Project[]; name: string; email: string; initials: string; telegram: boolean }) {
+export function ProjectNav({
+  projects,
+  name,
+  fullName,
+  email,
+  initials,
+  telegram,
+}: {
+  projects: Project[];
+  name: string;
+  fullName: string;
+  email: string;
+  initials: string;
+  telegram: Promise<TelegramStatuses | undefined>;
+}) {
+  const nameDialog = useRef<HTMLDialogElement>(null);
   const { id } = useParams<{ id?: string }>();
   const path = usePathname();
   const as = useSearchParams().get("as");
@@ -56,7 +89,9 @@ export function ProjectNav({ projects, name, email, initials, telegram }: { proj
             ["To review", `/projects/${p.id}${q}`],
             ["Approved", `/projects/${p.id}/approved${q}`],
           ];
-  const here = path + q;
+  const hash = useSyncExternalStore(onHash, () => window.location.hash, () => "");
+  const section = links.find(([, href]) => href === path + hash);
+  const here = section ? section[1] : path + q;
 
   return (
     <>
@@ -73,13 +108,14 @@ export function ProjectNav({ projects, name, email, initials, telegram }: { proj
               <path d="M6 9l6 6 6-6" />
             </svg>
           </Link>
-          <nav aria-label="Main" className="flex flex-1 flex-wrap justify-center gap-1">
+          {/* Its own row until everything fits next to it, so the links never wrap. */}
+          <nav aria-label="Main" className="order-last flex basis-full justify-center-safe gap-1 overflow-x-auto xl:order-none xl:flex-1 xl:basis-0">
             {links.map(([label, href]) => (
               <Link
                 key={label}
                 href={href}
                 aria-current={href === here ? "page" : undefined}
-                className={`rounded-full px-4 py-2.5 text-sm ${href === here ? "bg-ink font-semibold text-white" : "font-medium hover:bg-field"}`}
+                className={`rounded-full px-3 py-2.5 text-sm whitespace-nowrap sm:px-4 ${href === here ? "bg-ink font-semibold text-white" : "font-medium hover:bg-field"}`}
               >
                 {label}
               </Link>
@@ -101,13 +137,10 @@ export function ProjectNav({ projects, name, email, initials, telegram }: { proj
         </Link>
       )}
 
-      {p && telegram && (
-        <span className="flex min-h-9 items-center gap-1.5 rounded-full bg-[#E4F9B5] px-3.5 text-[13px] font-bold text-[#3A5A00]">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-            <path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z" />
-          </svg>
-          Telegram on
-        </span>
+      {p && (
+        <Suspense fallback={null}>
+          <TelegramPill project={p} telegram={telegram} />
+        </Suspense>
       )}
 
       {p?.role === "admin" ? (
@@ -170,6 +203,9 @@ export function ProjectNav({ projects, name, email, initials, telegram }: { proj
             </DropdownMenuLabel>
           </DropdownMenuGroup>
           <DropdownMenuSeparator />
+          <DropdownMenuItem onClick={() => nameDialog.current?.showModal()} className="min-h-10 rounded-xl px-3">
+            {fullName ? "Edit name" : "Add your name"}
+          </DropdownMenuItem>
           <DropdownMenuItem render={<Link href="/" />} className="min-h-10 rounded-xl px-3">
             All projects
           </DropdownMenuItem>
@@ -182,6 +218,48 @@ export function ProjectNav({ projects, name, email, initials, telegram }: { proj
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+
+      <dialog
+        ref={nameDialog}
+        aria-labelledby="name-title"
+        onClick={(e) => e.target === e.currentTarget && e.currentTarget.close()}
+        className="m-auto w-[min(100%-2rem,520px)] rounded-[32px] bg-white p-0 text-ink backdrop:bg-ink/55"
+      >
+        <div className="flex flex-col gap-4 p-7">
+          <div className="flex items-center justify-between gap-3">
+            <h2 id="name-title" className="text-[26px] font-extrabold tracking-tight">
+              Your name
+            </h2>
+            <button type="button" onClick={() => nameDialog.current?.close()} className="min-h-10 cursor-pointer rounded-full bg-field px-4 text-[13px] font-bold">
+              Close
+            </button>
+          </div>
+          <p className="text-sm text-muted">Your team sees it on your notes and replies.</p>
+          <NameForm key={fullName} name={fullName} onSaved={() => nameDialog.current?.close()} />
+        </div>
+      </dialog>
     </>
+  );
+}
+
+// Admins can open the settings from it; everyone else just sees the status.
+function TelegramPill({ project, telegram }: { project: Project; telegram: Promise<TelegramStatuses | undefined> }) {
+  const status = use(telegram)?.[project.id];
+  if (!status) return null; // the Relay server didn't answer, so there is nothing true to say
+  const look = `flex min-h-9 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-bold ${telegramStyle[status.state]}`;
+  const content = (
+    <>
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+        <path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z" />
+      </svg>
+      {telegramLabel[status.state]}
+    </>
+  );
+  return project.role === "admin" ? (
+    <Link href={`/projects/${project.id}/team#telegram`} title={status.error ?? undefined} className={`${look} hover:underline`}>
+      {content}
+    </Link>
+  ) : (
+    <span className={look}>{content}</span>
   );
 }

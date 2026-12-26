@@ -13,7 +13,12 @@ type Status = "pending" | "revisions" | "approved" | "processing";
 export type Batch = { id: string; title: string; editor: string; when: string; isNew: boolean; videos: { id: string; status: Status }[]; openId?: string };
 
 const dot: Record<Status, string> = { pending: "bg-[#B9CCF5]", revisions: "bg-[#F59E5B]", approved: "bg-[#8CC21A]", processing: "bg-[#E1E4EA]" };
-const words: Record<Status, string> = { pending: "in review", revisions: "changes asked", approved: "approved", processing: "processing" };
+const words: Record<Status, (n: number) => string> = {
+  pending: (n) => `${n} in review`,
+  revisions: (n) => `${plural(n, "video needs", "videos need")} changes`,
+  approved: (n) => `${n} approved`,
+  processing: (n) => `${n} processing`,
+};
 const thumbs = [
   ["bg-[#CFE0FF]", "#2F6FEB"],
   ["bg-[#E9FBB8]", "#8CC21A"],
@@ -66,60 +71,73 @@ export function ReviewerBoard({
     { label: "Approved this week", value: approvedThisWeek, tag: "Approved", card: "bg-lime", pill: "bg-ink text-lime", rotate: -2, y: 0 },
   ];
 
+  const howItWorks = <HowItWorks steps={steps} storageKey="relay:reviewer-howto-dismissed" />;
+
   return (
     <>
-      <HowItWorks steps={steps} storageKey="relay:reviewer-howto-dismissed" />
+      {toReview > 0 && howItWorks}
 
-      <section className="relative flex flex-wrap items-center gap-8 overflow-hidden rounded-[36px] bg-brand p-8 text-white sm:p-12">
-        <Swoosh className="absolute -right-16 -bottom-20" />
-        <div className="relative flex flex-[1_1_420px] flex-col gap-5">
-          <span className="self-start rounded-full bg-white/20 px-3.5 py-2 text-[13px] font-semibold">
-            {projectName} · {today}
-          </span>
-          <h1 className="text-5xl leading-[1.02] font-extrabold tracking-[-0.035em] sm:text-[56px]">
-            {toReview ? `${plural(toReview, "video is", "videos are")} waiting on you` : "Nothing to review right now"}
-          </h1>
-          <p className="max-w-[440px] text-[17px] leading-normal text-[#EAF1FF]">
-            {toReview
-              ? `${fresh ? `${plural(fresh, "new batch", "new batches")} landed in the last day. ` : ""}Watch them back-to-back and leave notes right on the timeline.`
-              : "When an editor sends a batch for review, you get a Telegram ping and it shows up here."}
+      {toReview === 0 ? (
+        <section className="flex flex-wrap items-center gap-x-8 gap-y-3 rounded-[28px] bg-brand px-6 py-5 text-white">
+          <div className="flex flex-[1_1_320px] flex-col gap-1">
+            <h1 className="text-2xl font-extrabold tracking-[-0.02em]">Nothing to review right now</h1>
+            <p className="text-sm text-[#EAF1FF]">New batches show up here, and you get a Telegram ping.</p>
+          </div>
+          <p className="flex flex-wrap gap-2 text-[13px] font-bold">
+            <span className="rounded-full bg-white/20 px-3.5 py-2">{count("revisions")} with editors</span>
+            <span className="rounded-full bg-lime px-3.5 py-2 text-ink">{approvedThisWeek} approved this week</span>
           </p>
-          {first && (
-            <Link
-              href={`/projects/${projectId}/videos/${first}${q}`}
-              className="flex min-h-13 items-center gap-3.5 self-start rounded-full bg-white py-1.5 pr-1.5 pl-5.5 text-[15px] font-semibold text-ink"
-            >
-              Start reviewing
-              <span aria-hidden className="flex size-10 items-center justify-center rounded-full bg-brand">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M7 17L17 7M9 7h8v8" />
-                </svg>
-              </span>
-            </Link>
-          )}
-        </div>
-        <Stagger delay={0.15} className="relative flex flex-[1_1_520px] flex-wrap justify-center gap-4.5 pt-3">
-          {stats.map((s) => (
-            <Rise key={s.label}>
-              <motion.div
-                initial={{ rotate: 0 }}
-                animate={{ rotate: s.rotate, y: s.y }}
-                whileHover={{ rotate: 0, y: s.y - 6 }}
-                transition={spring}
-                className={`relative flex w-[180px] flex-col gap-3.5 rounded-[26px] p-5.5 text-ink shadow-[0_18px_40px_rgba(10,30,80,0.18)] ${s.card}`}
+        </section>
+      ) : (
+        <section className="relative flex flex-wrap items-center gap-8 overflow-hidden rounded-[36px] bg-brand p-8 text-white sm:p-12">
+          <Swoosh className="absolute -right-16 -bottom-20" />
+          <div className="relative flex flex-[1_1_420px] flex-col gap-5">
+            <span className="self-start rounded-full bg-white/20 px-3.5 py-2 text-[13px] font-semibold">
+              {projectName} · {today}
+            </span>
+            <h1 className="text-5xl leading-[1.02] font-extrabold tracking-[-0.035em] sm:text-[56px]">
+              {plural(toReview, "video is", "videos are")} waiting on you
+            </h1>
+            <p className="max-w-[440px] text-[17px] leading-normal text-[#EAF1FF]">
+              {fresh > 0 && `${plural(fresh, "new batch", "new batches")} landed in the last day. `}Watch them back-to-back and leave notes right on the timeline.
+            </p>
+            {first && (
+              <Link
+                href={`/projects/${projectId}/videos/${first}${q}`}
+                className="flex min-h-13 items-center gap-3.5 self-start rounded-full bg-white py-1.5 pr-1.5 pl-5.5 text-[15px] font-semibold text-ink"
               >
-                {/* paper clip, as in the design */}
-                <svg width="14" height="30" viewBox="0 0 14 30" fill="none" stroke="#A9B4C8" strokeWidth="2" strokeLinecap="round" aria-hidden className="absolute -top-2.5 right-6">
-                  <path d="M4 10V5a3 3 0 0 1 6 0v18a5 5 0 0 1-10 0V9" />
-                </svg>
-                <span className="text-[15px] font-semibold">{s.label}</span>
-                <span className="text-[52px] leading-none font-extrabold tracking-[-0.04em]">{s.value}</span>
-                <Badge className={`h-auto px-2.5 py-1.5 font-semibold ${s.pill}`}>{s.tag}</Badge>
-              </motion.div>
-            </Rise>
-          ))}
-        </Stagger>
-      </section>
+                Start reviewing
+                <span aria-hidden className="flex size-10 items-center justify-center rounded-full bg-brand">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M7 17L17 7M9 7h8v8" />
+                  </svg>
+                </span>
+              </Link>
+            )}
+          </div>
+          <Stagger delay={0.15} className="relative flex flex-[1_1_520px] flex-wrap justify-center gap-4.5 pt-3">
+            {stats.map((s) => (
+              <Rise key={s.label}>
+                <motion.div
+                  initial={{ rotate: 0 }}
+                  animate={{ rotate: s.rotate, y: s.y }}
+                  whileHover={{ rotate: 0, y: s.y - 6 }}
+                  transition={spring}
+                  className={`relative flex w-[180px] flex-col gap-3.5 rounded-[26px] p-5.5 text-ink shadow-[0_18px_40px_rgba(10,30,80,0.18)] ${s.card}`}
+                >
+                  {/* paper clip, as in the design */}
+                  <svg width="14" height="30" viewBox="0 0 14 30" fill="none" stroke="#A9B4C8" strokeWidth="2" strokeLinecap="round" aria-hidden className="absolute -top-2.5 right-6">
+                    <path d="M4 10V5a3 3 0 0 1 6 0v18a5 5 0 0 1-10 0V9" />
+                  </svg>
+                  <span className="text-[15px] font-semibold">{s.label}</span>
+                  <span className="text-[52px] leading-none font-extrabold tracking-[-0.04em]">{s.value}</span>
+                  <Badge className={`h-auto px-2.5 py-1.5 font-semibold ${s.pill}`}>{s.tag}</Badge>
+                </motion.div>
+              </Rise>
+            ))}
+          </Stagger>
+        </section>
+      )}
 
       <section className="flex flex-col gap-5">
         <div className="flex flex-wrap items-center justify-between gap-4">
@@ -150,7 +168,7 @@ export function ReviewerBoard({
               const summary = (["approved", "revisions", "pending", "processing"] as const)
                 .map((s) => [s, b.videos.filter((v) => v.status === s).length] as const)
                 .filter(([, n]) => n)
-                .map(([s, n]) => `${n} ${words[s]}`)
+                .map(([s, n]) => words[s](n))
                 .join(" · ");
               return (
                 <motion.article
@@ -214,6 +232,7 @@ export function ReviewerBoard({
           </AnimatePresence>
         </motion.div>
       </section>
+      {toReview === 0 && howItWorks /* below, so Batches shows without scrolling */}
     </>
   );
 }

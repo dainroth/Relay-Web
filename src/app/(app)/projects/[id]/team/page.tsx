@@ -5,6 +5,8 @@ import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 import { callApi } from "@/lib/api";
 import { createClient } from "@/lib/supabase/server";
+import { telegramLabel, type TelegramStatuses } from "../../../telegram-status";
+import { TelegramGroup, type Group } from "./telegram-group";
 import { InvitePanel, Members, TelegramSwitches, roleBadge, type Role } from "./team-ui";
 
 export const metadata: Metadata = { title: "Team and roles · Relay" };
@@ -12,7 +14,6 @@ export const metadata: Metadata = { title: "Team and roles · Relay" };
 type ProjectRow = {
   id: string;
   name: string;
-  project_telegram_settings: { chat_id: string } | null;
   notification_preferences: { enabled: boolean; notification_types: { name: string } | null }[];
   user_roles: {
     user_id: string;
@@ -21,18 +22,19 @@ type ProjectRow = {
   }[];
 };
 type Invites = {
-  links: Record<"reviewer" | "editor" | "admin", string | null>;
+  links: Record<"reviewer" | "editor", string | null>;
   pending: { id: string; email: string; role: Role; createdAt: string }[];
 };
 
 // [action, editor, reviewer, admin]
 const perms: [string, boolean, boolean, boolean][] = [
-  ["Create batches, upload videos and new versions", true, false, true],
-  ["Reply to notes and mark them fixed", true, false, true],
-  ["Watch and leave timestamped notes", true, true, true],
+  ["Watch videos, leave notes and reply", true, true, true],
+  ["Upload, add subtitles and delete videos", true, false, true],
+  ["Mark notes fixed", true, false, true],
+  ["Resolve notes", false, true, true],
   ["Approve or request changes", false, true, true],
-  ["Manage members and projects", false, false, true],
-  ["Connect the Telegram group", false, false, true],
+  ["Invite people, change roles and remove members", false, false, true],
+  ["Set up Telegram", false, false, true],
 ];
 const roleOrder: Record<Role, number> = { admin: 0, editor: 1, reviewer: 2 };
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -55,18 +57,20 @@ async function Team({ params }: { params: PageProps<"/projects/[id]/team">["para
   } = await supabase.auth.getUser();
   if (!user) redirect("/login");
 
-  const [project, projects, invites, h] = await Promise.all([
+  const [project, projects, invites, group, statuses, h] = await Promise.all([
     supabase
       .from("projects")
       .select(
-        `id, name, project_telegram_settings(chat_id),
+        `id, name,
          notification_preferences(enabled, notification_types(name)),
          user_roles(user_id, roles(name), users(full_name, email, telegram_username))`,
       )
       .eq("id", id)
       .maybeSingle(),
-    supabase.from("projects").select("id, name, color, user_roles(count), project_telegram_settings(chat_id)").order("created_at"),
+    supabase.from("projects").select("id, name, color, user_roles(count)").order("created_at"),
     callApi<Invites>(`/api/projects/${id}/invites`, undefined, "GET"),
+    callApi<Group>(`/api/projects/${id}/telegram`, undefined, "GET"),
+    callApi<TelegramStatuses>("/api/telegram/status", undefined, "GET"),
     headers(),
   ]);
   if (project.error) throw project.error;
@@ -118,7 +122,7 @@ async function Team({ params }: { params: PageProps<"/projects/[id]/team">["para
           <InvitePanel
             projectId={p.id}
             origin={origin}
-            links={invites.data?.links ?? { reviewer: null, editor: null, admin: null }}
+            links={invites.data?.links ?? { reviewer: null, editor: null }}
             pending={invites.data?.pending ?? []}
             loadError={invites.error}
           />
@@ -150,7 +154,11 @@ async function Team({ params }: { params: PageProps<"/projects/[id]/team">["para
                     {can.map((yes, i) =>
                       yes ? (
                         <td key={i} className="text-center">
-                          <span role="img" aria-label="Yes" className="inline-block size-[22px] rounded-full bg-lime shadow-[inset_0_0_0_6px_#C5F23A,inset_0_0_0_11px_#15171C]" />
+                          <span role="img" aria-label="Yes" className="inline-flex size-[22px] items-center justify-center rounded-full bg-lime align-middle">
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#15171C" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                              <path d="M5 12l5 5 9-10" />
+                            </svg>
+                          </span>
                         </td>
                       ) : (
                         <td key={i} className="text-center">
@@ -168,12 +176,8 @@ async function Team({ params }: { params: PageProps<"/projects/[id]/team">["para
             <svg width="260" height="140" viewBox="0 0 260 140" fill="none" aria-hidden className="absolute -top-12 -right-18">
               <path d="M10 120 C 70 30, 130 160, 190 60 S 260 20, 290 50" stroke="#C5F23A" strokeWidth="26" strokeLinecap="round" />
             </svg>
-            <div className="relative flex flex-col gap-1">
-              <h2 className="text-xl font-bold">Telegram</h2>
-              <p className="text-[13px] text-[#EAF1FF]">
-                {p.project_telegram_settings ? "The bot posts to this project’s group" : "No group connected yet: add the bot to your Telegram group"}
-              </p>
-            </div>
+            <h2 className="relative text-xl font-bold">Telegram</h2>
+            <TelegramGroup projectId={p.id} group={group.data} loadError={group.error} />
             <TelegramSwitches projectId={p.id} enabled={enabled} />
           </div>
 
@@ -200,7 +204,7 @@ async function Team({ params }: { params: PageProps<"/projects/[id]/team">["para
                     <span className="text-sm font-bold">{x.name}</span>
                     <span className="text-xs text-muted">
                       {plural(n, "member")}
-                      {x.project_telegram_settings && " · group connected"}
+                      {statuses.data?.[x.id] && ` · ${telegramLabel[statuses.data[x.id].state]}`}
                     </span>
                   </span>
                   {x.id === p.id && <span className="rounded-full bg-white px-2.5 py-1 text-xs font-bold">This one</span>}

@@ -5,10 +5,11 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useOptimistic, useState, useTransition } from "react";
 import { Checkbox } from "@/components/ui/checkbox";
-import { completeUpload, createVersion, setNoteFixed } from "../../../../../actions";
+import { completeUpload, createVersion, setNoteStatus } from "../../../../../actions";
+import type { NoteStatus } from "../../../note-status";
 import { FileRow, FORMATS, TYPES, newRow, sendParts, timeLeft, type Row } from "../../../upload/file-row";
 
-type Note = { id: string; body: string; time: string | null; by: string; fixed: boolean };
+type Note = { id: string; body: string; time: string | null; by: string; status: NoteStatus };
 const spring = { type: "spring", stiffness: 300, damping: 26 } as const;
 const list = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 
@@ -40,9 +41,9 @@ export function NewVersionForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [dragging, setDragging] = useState(false);
-  const [fixed, setFixed] = useOptimistic(Object.fromEntries(notes.map((n) => [n.id, n.fixed])), (s, [id, v]: [string, boolean]) => ({ ...s, [id]: v }));
+  const [states, setState] = useOptimistic(Object.fromEntries(notes.map((n) => [n.id, n.status])), (s, [id, v]: [string, NoteStatus]) => ({ ...s, [id]: v }));
   const [, startTransition] = useTransition();
-  const done = notes.filter((n) => fixed[n.id]).length;
+  const done = notes.filter((n) => states[n.id] !== "open").length;
   const reviewer = sentBackBy || reviewers[0] || "the reviewer";
 
   // Leaving mid-upload loses the file; warn first.
@@ -53,11 +54,11 @@ export function NewVersionForm({
     return () => window.removeEventListener("beforeunload", warn);
   }, [busy]);
 
-  const toggle = (id: string, v: boolean) => {
+  const toggle = (id: string, v: NoteStatus) => {
     setError(undefined);
     startTransition(async () => {
-      setFixed([id, v]);
-      const res = await setNoteFixed(projectId, id, v);
+      setState([id, v]);
+      const res = await setNoteStatus(projectId, id, v);
       if (res.error) setError(res.error);
     });
   };
@@ -226,30 +227,31 @@ export function NewVersionForm({
             <h2 className="text-[28px] font-extrabold tracking-tight">What you fixed</h2>
             {notes.length > 0 && (
               <span className={`rounded-full px-3 py-1.5 text-sm font-bold ${done === notes.length ? "bg-[#EAF8C4] text-[#3A5A00]" : "bg-[#FFE8D6] text-[#9A3F00]"}`}>
-                {done} of {notes.length} fixed
+                {done} of {notes.length} done
               </span>
             )}
           </div>
           <p className="text-[15px] leading-normal text-muted">
-            {notes.length ? `Untick anything you didn’t fix. It carries over to v${next} as still open.` : `No notes on v${version}.`}
+            {notes.length ? `Tick what you fixed. Anything left unticked carries over to v${next} as still open.` : `No notes on v${version}.`}
           </p>
           <ul className="flex flex-col gap-3">
             <AnimatePresence initial={false}>
               {notes.map((n) => (
-                <motion.li key={n.id} animate={{ backgroundColor: fixed[n.id] ? "#F2FBDF" : "#F4F6FA" }} className="rounded-[22px]">
+                <motion.li key={n.id} animate={{ backgroundColor: states[n.id] !== "open" ? "#F2FBDF" : "#F4F6FA" }} className="rounded-[22px]">
                   <label className="flex cursor-pointer items-center gap-3.5 p-4">
                     <Checkbox
-                      checked={fixed[n.id]}
-                      onCheckedChange={(v) => toggle(n.id, v)}
+                      checked={states[n.id] !== "open"}
+                      disabled={states[n.id] === "resolved"} // only a reviewer can reopen it
+                      onCheckedChange={(v) => toggle(n.id, v ? "fixed" : "open")}
                       className="size-[26px] flex-none rounded-[8px] border-2 border-input bg-white data-checked:border-lime data-checked:bg-lime data-checked:text-ink"
                     />
                     <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                       <span className="text-[17px] leading-snug">{n.body}</span>
                       <span className="text-sm text-muted">
-                        {n.by}’s note · {fixed[n.id] ? "fixed" : "still open"}
+                        {n.by}’s note · <span className="capitalize">{states[n.id]}</span>
                       </span>
                     </span>
-                    {n.time && <span className="flex-none rounded-full bg-[#E6EEFD] px-2.5 py-1 text-sm font-bold text-brand-ink tabular-nums">{n.time}</span>}
+                    <span className={`flex-none rounded-full px-2.5 py-1 text-sm font-bold tabular-nums ${n.time ? "bg-[#E6EEFD] text-brand-ink" : "bg-[#F1F1F4] text-[#4A4F5C]"}`}>{n.time ?? "Whole video"}</span>
                   </label>
                 </motion.li>
               ))}

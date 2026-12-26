@@ -2,11 +2,16 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
+import { callApi } from "@/lib/api";
+import { ago, plural, within } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
 import { Rise, Stagger, Swoosh } from "../../motion";
+import { telegramLabel, telegramStyle, type TelegramStatuses } from "../../telegram-status";
 import { EditorHome } from "./editor-home";
+import { VideosInProgress, type InProgress } from "./in-progress";
 import { RetryButton } from "./retry-button";
 import { ReviewerHome } from "./reviewer-home";
+import { canRetry, messageState, messageTitle, type Delivery } from "./telegram-messages";
 
 export const metadata: Metadata = { title: "Admin overview · Relay" };
 
@@ -22,12 +27,18 @@ type ProjectRow = {
     users: { full_name: string | null; email: string | null; telegram_username: string | null } | null;
   }[];
   review_batches: {
+    id: string;
+    created_by: string;
+    sent_for_review_at: string | null;
     videos: {
+      id: string;
       title: string;
       status: "pending" | "revisions" | "approved";
       video_versions: {
         id: string;
         version_num: number;
+        created_at: string;
+        review_decisions: { created_at: string }[];
         video_uploads: Upload | null;
         video_files: { kind: "original" | "review_copy" | "thumbnail"; size_bytes: number | null }[];
       }[];
@@ -35,15 +46,17 @@ type ProjectRow = {
   }[];
   notifications: {
     id: string;
+    created_at: string;
+    batch_id: string | null;
     payload: Record<string, unknown>;
-    notification_types: { message_template: string } | null;
-    notification_deliveries: { status: "pending" | "sent" | "failed"; created_at: string }[];
+    notification_types: { name: string } | null;
+    notification_deliveries: Delivery[];
   }[];
 };
 
-const plural = (n: number, word: string, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
 const size = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.round(b / 1e6)} MB`);
-const seenLately = (iso?: string) => !!iso && Date.now() - Date.parse(iso) < 2 * 60_000;
+const seenLately = (iso?: string) => !!iso && within(iso, 2 * 60_000);
+const stuck = (sendAfter: string) => !within(sendAfter, 10 * 60_000); // same limit as the Telegram status
 const pill = "shrink-0 rounded-full px-2.5 py-1 text-xs font-bold";
 const card = "flex flex-col gap-3.5 rounded-[30px] bg-white p-[22px]";
 
@@ -73,15 +86,15 @@ async function Overview({ params, searchParams }: Pick<PageProps<"/projects/[id]
       .select(
         `id, name, color, project_telegram_settings(chat_id),
          user_roles(user_id, roles(name), users(full_name, email, telegram_username)),
-         review_batches(videos(title, status, video_versions(id, version_num, video_uploads(state, progress_pct, error), video_files(kind, size_bytes)))),
-         notifications(id, payload, notification_types(message_template), notification_deliveries(status, created_at))`,
+         review_batches(id, created_by, sent_for_review_at, videos(id, title, status, video_versions(id, version_num, created_at, review_decisions(created_at), video_uploads(state, progress_pct, error), video_files(kind, size_bytes)))),
+         notifications(id, created_at, batch_id, payload, notification_types(name), notification_deliveries(status, error, created_at, send_after))`,
       )
       .eq("id", id)
       .order("created_at", { referencedTable: "notifications", ascending: false })
       .limit(5, { referencedTable: "notifications" })
       .maybeSingle(),
     supabase.from("converter_status").select("last_seen_at").order("last_seen_at", { ascending: false }).limit(1),
-    supabase.from("projects").select("id, name, color, project_telegram_settings(chat_id), user_roles(user_id, roles(name))").order("created_at"),
+    supabase.from("projects").select("id, name, color, user_roles(user_id, roles(name))").order("created_at"),
   ]);
   if (project.error) throw project.error;
   if (!project.data) notFound();
@@ -116,22 +129,65 @@ async function Overview({ params, searchParams }: Pick<PageProps<"/projects/[id]
     );
   }
 
+  // Comment messages don't store who wrote them, so look the authors up.
+  const commented = p.notifications.filter((n) => n.notification_types?.name === "new_comment");
+  const authors = commented.length ? await commentAuthors(supabase, commented) : [];
+  const { data: telegram } = await callApi<TelegramStatuses>("/api/telegram/status", undefined, "GET");
+  const person = (userId?: string) => {
+    const member = p.user_roles.find((r) => r.user_id === userId);
+    const role = member?.roles?.name ?? "member";
+    return member ? member.users?.full_name || role[0].toUpperCase() + role.slice(1) : "Former member";
+  };
+  const sentBy = (n: ProjectRow["notifications"][number]) => {
+    const type = n.notification_types?.name;
+    if (type === "batch_ready") return person(p.review_batches.find((b) => b.id === n.batch_id)?.created_by);
+    if (type !== "new_comment") return String(n.payload.reviewerName ?? "Reviewer");
+    // The message starts with the comment made at the same moment and counts the ones after it.
+    const from = authors.filter((a) => a.versionId === n.payload.versionId && Date.parse(a.at) >= Date.parse(n.created_at)).slice(0, Number(n.payload.count ?? 1));
+    return [...new Set(from.map((a) => person(a.userId)))].join(", ");
+  };
+  const reviewers = p.user_roles.filter((r) => r.roles?.name === "reviewer");
+  const inProgress = p.review_batches.flatMap((b) =>
+    b.videos.flatMap((v): InProgress[] => {
+      const latest = v.video_versions.toSorted((x, y) => y.version_num - x.version_num)[0];
+      if (v.status === "approved" || !latest) return [];
+      const base = { id: v.id, title: v.title, version: latest.version_num, since: latest.created_at };
+      const editor = person(b.created_by);
+      const grey = "bg-[#F1F1F4] text-[#4A4F5C]";
+      const orange = "bg-[#FFE8D6] text-[#9A3F00]";
+      const state = latest.video_uploads?.state;
+      if (state === "failed") return [{ ...base, label: "Failed", tone: orange, waitingOn: "an admin or editor to retry" }];
+      if (state === "processing") return [{ ...base, label: "Processing", tone: grey, waitingOn: "the video worker" }];
+      if (state !== "ready") return [{ ...base, label: "Uploading", tone: grey, waitingOn: editor }];
+      if (v.status === "revisions") {
+        const asked = latest.review_decisions.map((d) => d.created_at).sort().at(-1);
+        return [{ ...base, label: "Changes asked", tone: orange, waitingOn: editor, since: asked ?? base.since }];
+      }
+      if (!b.sent_for_review_at) return [{ ...base, label: "Not sent yet", tone: grey, waitingOn: editor }];
+      const since = Date.parse(b.sent_for_review_at) > Date.parse(base.since) ? b.sent_for_review_at : base.since;
+      const waitingOn = reviewers.length === 1 ? person(reviewers[0].user_id) : reviewers.length ? "a reviewer" : "an admin (no reviewers yet)";
+      return [{ ...base, label: "In review", tone: "bg-[#E6EEFD] text-brand-ink", waitingOn, since }];
+    }),
+  );
   const videos = p.review_batches.flatMap((b) => b.videos);
   const versions = videos.flatMap((v) => v.video_versions.map((vv) => ({ ...vv, title: v.title })));
   const queue = versions.filter((v) => v.video_uploads && v.video_uploads.state !== "ready");
   const failed = queue.filter((v) => v.video_uploads?.state === "failed");
   const openBatches = p.review_batches.filter((b) => b.videos.some((v) => v.status !== "approved")).length;
   const noTelegram = p.user_roles.filter((r) => !r.users?.telegram_username);
-  const workerOnline = seenLately(workers.data?.[0]?.last_seen_at);
+  const lastSeen = workers.data?.[0]?.last_seen_at as string | undefined;
+  const workerOnline = seenLately(lastSeen);
 
   const bytes = { original: 0, review_copy: 0, thumbnail: 0 };
   for (const v of versions) for (const f of v.video_files) bytes[f.kind] += f.size_bytes ?? 0;
   const used = bytes.original + bytes.review_copy + bytes.thumbnail;
 
   const todo = [
+    !workerOnline && "The video worker is offline, so new uploads can’t be reviewed yet.",
     failed.length > 0 && `${plural(failed.length, "video")} failed to process.`,
     noTelegram.length > 0 && `${plural(noTelegram.length, "person", "people")} ${noTelegram.length === 1 ? "has" : "have"} no Telegram username.`,
     !p.project_telegram_settings && "No Telegram group is connected yet.",
+    telegram?.[p.id]?.state === "error" && `Telegram error: ${telegram[p.id].error}`,
   ].filter(Boolean);
 
   return (
@@ -156,13 +212,16 @@ async function Overview({ params, searchParams }: Pick<PageProps<"/projects/[id]
           <Stat
             label="Members"
             value={p.user_roles.length}
-            note={noTelegram.length ? `${noTelegram.length} without a Telegram username` : "all on Telegram"}
+            note={noTelegram.length ? `${noTelegram.length} without a Telegram username` : `${plural(p.user_roles.length, "username")} added`}
             lime
           />
         </Stagger>
       </section>
 
       <Stagger delay={0.3} className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,400px),1fr))] items-start gap-5">
+        <Rise as="section" className={`${card} col-span-full`}>
+          <VideosInProgress projectId={p.id} videos={inProgress} />
+        </Rise>
         <Rise as="section" className={card}>
           <div className="flex items-center justify-between">
             <h2 className="text-[22px] font-extrabold tracking-tight">Processing queue</h2>
@@ -170,6 +229,12 @@ async function Overview({ params, searchParams }: Pick<PageProps<"/projects/[id]
               {workerOnline ? "Worker online" : "Worker offline"}
             </span>
           </div>
+          {!workerOnline && (
+            <p className="rounded-[18px] bg-[#FFF4EC] px-3.5 py-3 text-sm leading-snug">
+              New uploads stay on “Processing” until the worker is running again. Nothing is lost.{" "}
+              <strong>{lastSeen ? `Last online ${ago(lastSeen)}.` : "It has never been online."}</strong>
+            </p>
+          )}
           {failed.map((v) => (
             <div key={v.id} className="flex items-center gap-3 rounded-[18px] bg-[#FFF4EC] px-3.5 py-3">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#9A3F00" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden className="flex-none">
@@ -237,17 +302,18 @@ async function Overview({ params, searchParams }: Pick<PageProps<"/projects/[id]
           </div>
           <ul>
             {p.notifications.map((n) => {
-              const status = n.notification_deliveries.toSorted((a, b) => b.created_at.localeCompare(a.created_at))[0]?.status;
-              const text = (n.notification_types?.message_template ?? "").replace(/\{\{(\w+)\}\}/g, (_, k) => String(n.payload[k] ?? "…"));
+              const deliveries = n.notification_deliveries.toSorted((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+              const { label, reason } = messageState(deliveries, stuck);
               return (
                 <li key={n.id} className="flex items-center gap-3 border-t border-[#ECEEF3] px-0.5 py-3">
-                  <span className="flex-1 text-sm">{text}</span>
-                  <span
-                    className={`${pill} ${
-                      status === "sent" ? "bg-[#E4F9B5] text-[#3A5A00]" : status === "failed" ? "bg-[#FFE8D6] text-[#9A3F00]" : "bg-[#F1F1F4] text-[#4A4F5C]"
-                    }`}
-                  >
-                    {status === "sent" ? "Sent" : status === "failed" ? "Failed" : status === "pending" ? "Waiting" : "Not sent"}
+                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span className="text-sm font-semibold break-words">{messageTitle(n.notification_types?.name, n.payload)}</span>
+                    <span className="text-xs text-muted">{[sentBy(n), ago(n.created_at)].filter(Boolean).join(" · ")}</span>
+                    {reason && <span className="text-xs font-semibold text-[#9A3F00]">{reason}</span>}
+                  </span>
+                  <span className="flex shrink-0 flex-col items-end gap-2">
+                    <span className={`${pill} ${label === "Sent" ? "bg-[#E4F9B5] text-[#3A5A00]" : label === "Not sent" ? "bg-[#FFE8D6] text-[#9A3F00]" : "bg-[#F1F1F4] text-[#4A4F5C]"}`}>{label}</span>
+                    {p.project_telegram_settings && canRetry(deliveries) && <RetryButton projectId={p.id} notificationId={n.id} />}
                   </span>
                 </li>
               );
@@ -279,8 +345,7 @@ async function Overview({ params, searchParams }: Pick<PageProps<"/projects/[id]
           <ul className="flex flex-col gap-2">
             {(projects.data ?? []).map((x) => {
               const members = x.user_roles as unknown as { user_id: string; roles: { name: string } | null }[];
-              // Telegram settings are admin-only under RLS, so only show the pill where this person is admin.
-              const isAdmin = members.find((m) => m.user_id === user.id)?.roles?.name === "admin";
+              const state = telegram?.[x.id]?.state;
               return (
                 <li key={x.id}>
                   <Link href={`/projects/${x.id}`} className="flex items-center gap-3 rounded-[18px] bg-field px-3.5 py-3 hover:bg-[#E6EEFD]">
@@ -292,11 +357,7 @@ async function Overview({ params, searchParams }: Pick<PageProps<"/projects/[id]
                         {x.id === p.id && " · this project"}
                       </span>
                     </span>
-                    {isAdmin && (
-                      <span className={`${pill} ${x.project_telegram_settings ? "bg-[#E4F9B5] text-[#3A5A00]" : "bg-[#FFE8D6] text-[#9A3F00]"}`}>
-                        {x.project_telegram_settings ? "Group on" : "No group"}
-                      </span>
-                    )}
+                    {state && <span className={`${pill} ${telegramStyle[state]}`}>{telegramLabel[state]}</span>}
                   </Link>
                 </li>
               );
@@ -306,6 +367,24 @@ async function Overview({ params, searchParams }: Pick<PageProps<"/projects/[id]
       </Stagger>
     </>
   );
+}
+
+// Who wrote the notes and replies on these videos, oldest first.
+async function commentAuthors(supabase: Awaited<ReturnType<typeof createClient>>, messages: ProjectRow["notifications"]) {
+  const versions = [...new Set(messages.map((n) => String(n.payload.versionId)))];
+  const since = messages.map((n) => n.created_at).sort((a, b) => Date.parse(a) - Date.parse(b))[0];
+  const [notes, replies] = await Promise.all([
+    supabase.from("comments").select("version_id, author_id, created_at").in("version_id", versions).gte("created_at", since),
+    supabase.from("comment_replies").select("author_id, created_at, comments!inner(version_id)").in("comments.version_id", versions).gte("created_at", since),
+  ]);
+  return [
+    ...(notes.data ?? []).map((c) => ({ versionId: c.version_id as string, userId: c.author_id as string, at: c.created_at as string })),
+    ...((replies.data ?? []) as unknown as { author_id: string; created_at: string; comments: { version_id: string } }[]).map((r) => ({
+      versionId: r.comments.version_id,
+      userId: r.author_id,
+      at: r.created_at,
+    })),
+  ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
 
 function Stat({ label, value, note, noteClass, lime }: { label: string; value: number; note: string; noteClass?: string; lime?: boolean }) {

@@ -28,9 +28,10 @@ type VideoRow = {
       body: string;
       timestamp_ms: number | null;
       created_at: string;
+      author_id: string;
       users: { full_name: string | null } | null;
       comment_status_changes: { status: "open" | "fixed" | "resolved"; changed_at: string; users: { full_name: string | null } | null }[];
-      comment_replies: { id: string; body: string; created_at: string; users: { full_name: string | null } | null }[];
+      comment_replies: { id: string; body: string; created_at: string; author_id: string; users: { full_name: string | null } | null }[];
     }[];
   }[];
 };
@@ -57,26 +58,32 @@ async function Video({ params, searchParams }: Pick<PageProps<"/projects/[id]/vi
   if (!user) redirect("/login");
 
   // RLS hides videos this person can't see, so a missing row is a 404.
-  const [{ data }, { data: member }] = await Promise.all([
+  const [{ data }, { data: members }] = await Promise.all([
     supabase
       .from("videos")
       .select(
         `id, title, status, review_batches!inner(id, project_id, title, users(full_name), videos(id, title, status, position, deleted_at)),
          video_versions(id, version_num, note_to_reviewer, video_uploads(state, progress_pct, error),
-           comments(id, body, timestamp_ms, created_at, users(full_name),
+           comments(id, body, timestamp_ms, created_at, author_id, users(full_name),
              comment_status_changes(status, changed_at, users(full_name)),
-             comment_replies(id, body, created_at, users(full_name))))`,
+             comment_replies(id, body, created_at, author_id, users(full_name))))`,
       )
       .eq("id", videoId)
       .eq("review_batches.project_id", id)
       .maybeSingle(),
-    supabase.from("user_roles").select("roles(name)").eq("project_id", id).eq("user_id", user.id).maybeSingle(),
+    supabase.from("user_roles").select("user_id, roles(name)").eq("project_id", id),
   ]);
   const video = data as unknown as VideoRow | null;
   const latest = video?.video_versions.toSorted((a, b) => b.version_num - a.version_num)[0];
   if (!video || !latest) notFound();
 
-  const realRole = (member?.roles as unknown as { name: string } | null)?.name;
+  const roles = new Map((members as unknown as { user_id: string; roles: { name: string } | null }[] | null)?.map((m) => [m.user_id, m.roles?.name]));
+  const realRole = roles.get(user.id);
+  // No name saved: show their role. No role either: they left the project, and RLS hides their profile.
+  const author = (r: { author_id: string; users: { full_name: string | null } | null }) => {
+    const role = roles.get(r.author_id);
+    return r.users?.full_name ?? (role ? role[0].toUpperCase() + role.slice(1) : "Former member");
+  };
   // Editors fix notes; reviewers and admins review. An admin can preview the editor view with ?as=editor.
   const editorView = realRole === "editor" || (realRole === "admin" && as === "editor");
 
@@ -84,21 +91,20 @@ async function Video({ params, searchParams }: Pick<PageProps<"/projects/[id]/vi
   const playback = upload?.state === "ready" ? await callApi<Playback>(`/api/playback/${latest.id}`, undefined, "GET") : null;
 
   const notes = latest.comments
-    .toSorted((a, b) => (a.timestamp_ms ?? 1e12) - (b.timestamp_ms ?? 1e12)) // general notes (no time) last
+    .toSorted((a, b) => (a.timestamp_ms ?? 1e12) - (b.timestamp_ms ?? 1e12)) // whole-video notes (no time) last
     .map((c) => {
       const last = c.comment_status_changes.toSorted((a, b) => b.changed_at.localeCompare(a.changed_at))[0];
       return {
         id: c.id,
         ms: c.timestamp_ms,
         body: c.body,
-        by: c.users?.full_name ?? "Reviewer",
+        by: author(c),
         ago: ago(c.created_at),
         status: last?.status ?? ("open" as const),
         changedBy: last?.users?.full_name ?? null,
-        fixed: (last?.status ?? "open") !== "open",
         replies: c.comment_replies
           .toSorted((a, b) => a.created_at.localeCompare(b.created_at))
-          .map((r) => ({ id: r.id, body: r.body, by: r.users?.full_name ?? "Someone" })),
+          .map((r) => ({ id: r.id, body: r.body, by: author(r), ago: ago(r.created_at) })),
       };
     });
 
@@ -155,9 +161,10 @@ async function Video({ params, searchParams }: Pick<PageProps<"/projects/[id]/vi
 
       {playback?.data ? (
         editorView ? (
-          <Watch projectId={id} version={latest.version_num} playback={playback.data} notes={notes} />
+          <Watch key={latest.id} projectId={id} versionId={latest.id} version={latest.version_num} playback={playback.data} notes={notes} />
         ) : (
           <Review
+            key={latest.id}
             projectId={id}
             videoId={video.id}
             versionId={latest.id}

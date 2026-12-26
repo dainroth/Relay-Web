@@ -3,19 +3,19 @@
 import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useOptimistic, useRef, useState, useTransition } from "react";
+import { useEffect, useOptimistic, useRef, useState, useTransition } from "react";
 import { Badge } from "@/components/ui/badge";
 import { clock, initials, plural } from "@/lib/format";
-import { addNote, decide, setNoteFixed } from "../../../../actions";
+import { addNote, decide, setNoteStatus } from "../../../../actions";
 import { spring } from "../../../../motion";
+import { marker, StatusChip, type NoteStatus } from "../../note-status";
 import { Thumb } from "../../thumb";
 import type { Playback } from "./page";
+import { Replies, type Reply } from "./replies";
 
-type NoteStatus = "open" | "fixed" | "resolved";
 type VideoStatus = "pending" | "revisions" | "approved";
-type Note = { id: string; ms: number | null; body: string; by: string; ago: string; status: NoteStatus; changedBy: string | null; replies: { id: string; body: string; by: string }[] };
+type Note = { id: string; ms: number | null; body: string; by: string; ago: string; status: NoteStatus; changedBy: string | null; replies: Reply[] };
 
-const marker: Record<NoteStatus, string> = { open: "border-ink bg-lime", fixed: "border-brand bg-white", resolved: "border-white bg-[#C9CED8]" };
 const chip: Record<VideoStatus, [string, string]> = {
   pending: ["In review", "bg-[#E6EEFD] text-brand-ink"],
   revisions: ["Changes asked", "bg-[#FFE8D6] text-[#9A3F00]"],
@@ -28,7 +28,7 @@ export function Review({
   versionId,
   version,
   status,
-  playback,
+  playback: latestPlayback,
   notes,
   editor,
   doneHref,
@@ -48,21 +48,31 @@ export function Review({
   const router = useRouter();
   const video = useRef<HTMLVideoElement>(null);
   const ask = useRef<HTMLDialogElement>(null);
+  const confirm = useRef<HTMLDialogElement>(null);
   const [message, setMessage] = useState("");
+  const [playback] = useState(latestPlayback); // every refresh signs new links; swapping them would restart the video
   const [sub, setSub] = useState(playback.subtitles[0]?.lang ?? "off");
   const [now, setNow] = useState(0);
   const [duration, setDuration] = useState(0);
   const [active, setActive] = useState<string>();
-  const [tab, setTab] = useState<"todo" | "all">("todo");
+  const [tab, setTab] = useState<"open" | "fixed" | "all">("all");
   const [draft, setDraft] = useState("");
+  const [startedAt, setStartedAt] = useState<number>(); // video time when they started typing; until then the note follows the video
+  const [whole, setWhole] = useState(false);
   const [error, setError] = useState<string>();
   const [posting, startPost] = useTransition();
   const [, startTransition] = useTransition();
   const [states, setState] = useOptimistic(Object.fromEntries(notes.map((n) => [n.id, n.status])), (s, [id, v]: [string, NoteStatus]) => ({ ...s, [id]: v }));
   const [decision, setDecision] = useOptimistic(status);
 
+  // A quick video can load before React attaches onLoadedMetadata; without its length, notes would lose their time.
+  useEffect(() => {
+    if (video.current?.readyState) setDuration(video.current.duration * 1000);
+  }, []);
+
   const seek = (n: Note) => {
     setActive(n.id);
+    if (tab !== states[n.id]) setTab("all"); // a marker can point at a note the filter hides
     if (n.ms === null || !video.current) return;
     video.current.currentTime = n.ms / 1000;
   };
@@ -75,7 +85,7 @@ export function Review({
   const resolve = (id: string, v: boolean) =>
     run(async () => {
       setState([id, v ? "resolved" : "open"]);
-      return setNoteFixed(projectId, id, v);
+      return setNoteStatus(projectId, id, v ? "resolved" : "open");
     });
   const choose = (d: "approved" | "revisions", note?: string) =>
     run(async () => {
@@ -89,20 +99,27 @@ export function Review({
     setSub(lang);
     for (const t of Array.from(video.current?.textTracks ?? [])) t.mode = t.language === lang ? "showing" : "disabled";
   };
+  const noteMs = startedAt ?? now;
+  const wholeVideo = whole || !duration; // no time to point at until the video loads
   const post = (e: React.FormEvent) => {
     e.preventDefault();
-    const at = duration ? Math.round(now) : null;
+    const at = wholeVideo ? null : Math.round(noteMs);
     startPost(async () => {
       setError(undefined);
       const res = await addNote(projectId, versionId, draft, at);
       if (res.error) setError(res.error);
-      else setDraft("");
+      else {
+        setDraft("");
+        setStartedAt(undefined);
+        setWhole(false);
+        if (tab === "fixed") setTab("open"); // show the note they just posted
+      }
     });
   };
 
   const open = notes.filter((n) => states[n.id] === "open").length;
   const fixed = notes.filter((n) => states[n.id] === "fixed").length;
-  const visible = notes.filter((n) => tab === "all" || states[n.id] !== "resolved");
+  const visible = notes.filter((n) => tab === "all" || states[n.id] === tab);
   const [label, chipClass] = chip[decision];
 
   return (
@@ -194,18 +211,24 @@ export function Review({
                   {open} open · {fixed} fixed
                 </span>
               </span>
+              {decision === "revisions" && (
+                <span id="already-sent" className="text-sm font-semibold">
+                  Already sent. Waiting for v{version + 1}.
+                </span>
+              )}
             </div>
             <button
               type="button"
               onClick={() => ask.current?.showModal()}
               disabled={decision === "revisions"}
+              aria-describedby={decision === "revisions" ? "already-sent" : undefined}
               className="min-h-12 rounded-full border-2 border-ink bg-white px-5.5 text-[15px] font-semibold disabled:opacity-50"
             >
               Request changes
             </button>
             <button
               type="button"
-              onClick={() => choose("approved")}
+              onClick={() => (open + fixed ? confirm.current?.showModal() : choose("approved"))}
               disabled={decision === "approved"}
               className="flex min-h-12 items-center gap-2 rounded-full bg-lime px-5.5 text-[15px] font-bold disabled:opacity-50"
             >
@@ -244,12 +267,13 @@ export function Review({
         </main>
 
         <aside className="flex flex-[1_1_360px] flex-col gap-4 rounded-[32px] bg-white p-5">
-          <div className="flex items-center justify-between gap-2.5">
+          <div className="flex flex-col gap-3">
             <h1 className="text-[22px] font-extrabold tracking-[-0.02em]">Notes</h1>
-            <div role="group" aria-label="Filter notes" className="flex gap-1 rounded-full bg-field p-1">
+            <div role="group" aria-label="Filter notes" className="flex flex-wrap gap-2">
               {(
                 [
-                  ["todo", `To check (${open + fixed})`],
+                  ["open", `Waiting on editor (${open})`],
+                  ["fixed", `Ready to check (${fixed})`],
                   ["all", `All (${notes.length})`],
                 ] as const
               ).map(([t, text]) => (
@@ -258,7 +282,7 @@ export function Review({
                   type="button"
                   aria-pressed={tab === t}
                   onClick={() => setTab(t)}
-                  className={`min-h-9 rounded-full px-3.5 text-[13px] font-bold ${tab === t ? "bg-ink text-white" : ""}`}
+                  className={`min-h-9 rounded-full px-3.5 text-[13px] font-bold ${tab === t ? "bg-ink text-white" : "bg-field"}`}
                 >
                   {text}
                 </button>
@@ -273,18 +297,38 @@ export function Review({
           )}
 
           <form onSubmit={post} className="flex flex-col gap-2.5 rounded-[22px] bg-[#EEF3FB] p-3.5">
-            <label htmlFor="note" className="flex items-center gap-2 text-[13px] font-semibold text-brand-ink">
-              <span className="rounded-full bg-brand px-2.5 py-1 text-white tabular-nums">{clock(now)}</span>
-              Note at current frame
-            </label>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label htmlFor="note" className="text-[13px] font-semibold text-brand-ink">
+                New note
+              </label>
+              <div role="group" aria-label="Where the note applies" className="flex gap-1 rounded-full bg-white p-1">
+                {[false, true].map((w) => (
+                  <button
+                    key={String(w)}
+                    type="button"
+                    aria-pressed={wholeVideo === w}
+                    disabled={!w && !duration}
+                    onClick={() => setWhole(w)}
+                    className={`min-h-9 rounded-full px-3.5 text-[13px] font-bold tabular-nums disabled:opacity-50 ${wholeVideo === w ? "bg-brand text-white" : "text-brand-ink"}`}
+                  >
+                    {w ? "Whole video" : `At ${clock(noteMs)}`}
+                  </button>
+                ))}
+              </div>
+            </div>
             <textarea
               id="note"
               required
               maxLength={4000}
               rows={2}
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              placeholder="What should change here?"
+              onChange={(e) => {
+                const text = e.target.value;
+                if (!text) setStartedAt(undefined); // cleared: follow the video again
+                else if (!draft) setStartedAt((video.current?.currentTime ?? 0) * 1000);
+                setDraft(text);
+              }}
+              placeholder="What should change?"
               className="field resize-none rounded-[14px] bg-white p-3 text-sm"
             />
             <button type="submit" disabled={posting} className="min-h-11 self-end rounded-full bg-brand px-4.5 text-sm font-semibold text-white disabled:opacity-60">
@@ -299,7 +343,7 @@ export function Review({
           )}
 
           {visible.length === 0 && (
-            <p className="text-sm text-muted">{notes.length ? "Every note is resolved." : "No notes yet. Pause on a frame and write what should change."}</p>
+            <p className="text-sm text-muted">{!notes.length ? "No notes yet. Pause on a frame and write what should change." : tab === "open" ? "No notes are waiting on the editor." : "No fixed notes to check right now."}</p>
           )}
 
           <div className="flex flex-col gap-2.5">
@@ -332,22 +376,16 @@ export function Review({
                             {clock(n.ms)}
                           </button>
                         ) : (
-                          <span className="rounded-full bg-[#F1F1F4] px-2.5 py-1 text-xs font-semibold text-[#4A4F5C]">General</span>
+                          <span className="rounded-full bg-[#F1F1F4] px-2.5 py-1 text-xs font-semibold text-[#4A4F5C]">Whole video</span>
                         )}
                         <span className="text-xs text-muted">{n.ago}</span>
                       </div>
                       <p className={`text-sm leading-normal ${s === "resolved" ? "text-muted line-through" : ""}`}>{n.body}</p>
-                      {n.replies.map((r) => (
-                        <div key={r.id} className="flex gap-2 rounded-[14px] bg-field p-2.5">
-                          <span aria-hidden className="flex size-6.5 flex-none items-center justify-center rounded-full bg-[#CFE0FF] text-[11px] font-bold text-brand-ink">
-                            {initials(r.by)}
-                          </span>
-                          <span className="text-[13px] leading-snug">
-                            <strong>{r.by}</strong> {r.body}
-                          </span>
+                      {s === "open" && (
+                        <div className="flex">
+                          <StatusChip status={s} />
                         </div>
-                      ))}
-                      {s === "open" && <span className="self-start rounded-full bg-lime px-2.5 py-1 text-xs font-bold">Open</span>}
+                      )}
                       {s === "fixed" && (
                         <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-[#EEF3FB] py-2 pr-2 pl-3">
                           <span className="flex-1 text-[13px] font-bold text-brand-ink">Fixed{n.changedBy && ` by ${n.changedBy}`}</span>
@@ -361,12 +399,13 @@ export function Review({
                       )}
                       {s === "resolved" && (
                         <div className="flex items-center gap-2">
-                          <span className="rounded-full bg-[#F1F1F4] px-2.5 py-1 text-xs font-bold text-[#4A4F5C]">Resolved</span>
+                          <StatusChip status={s} />
                           <button type="button" onClick={() => resolve(n.id, false)} className="min-h-9 px-1.5 text-[13px] font-bold text-brand-ink">
                             Reopen
                           </button>
                         </div>
                       )}
+                      <Replies projectId={projectId} versionId={versionId} note={n} replies={n.replies} />
                     </div>
                   </motion.article>
                 );
@@ -407,7 +446,7 @@ export function Review({
                 .filter((n) => states[n.id] === "open")
                 .map((n) => (
                   <li key={n.id} className="flex items-start gap-3 rounded-[18px] bg-field px-3.5 py-3">
-                    <span className="rounded-full bg-[#E6EEFD] px-2.5 py-1 text-xs font-bold text-brand-ink tabular-nums">{n.ms === null ? "General" : clock(n.ms)}</span>
+                    <span className="flex-none rounded-full bg-[#E6EEFD] px-2.5 py-1 text-xs font-bold text-brand-ink tabular-nums">{n.ms === null ? "Whole video" : clock(n.ms)}</span>
                     <span className="text-[15px] leading-snug">{n.body}</span>
                   </li>
                 ))}
@@ -435,6 +474,30 @@ export function Review({
                 <path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z" />
               </svg>
               Send to {editor}
+            </button>
+          </div>
+        </form>
+      </dialog>
+
+      <dialog
+        ref={confirm}
+        aria-labelledby="confirm-title"
+        onClick={(e) => e.target === e.currentTarget && e.currentTarget.close()}
+        className="m-auto w-[min(100%-2rem,640px)] rounded-[32px] bg-white p-0 text-ink backdrop:bg-ink/55"
+      >
+        <form method="dialog" onSubmit={() => choose("approved")} className="flex flex-col gap-4 p-7 sm:p-9">
+          <h2 id="confirm-title" className="text-[32px] leading-tight font-extrabold tracking-[-0.03em]">
+            Approve with {plural(open + fixed, "unresolved note")}?
+          </h2>
+          <p className="leading-normal text-[#3D4555]">
+            {[open && `${open} open`, fixed && `${fixed} fixed but not checked`].filter(Boolean).join(" · ")}. Approving doesn’t resolve {open + fixed === 1 ? "it" : "them"}.
+          </p>
+          <div className="flex flex-wrap justify-end gap-3 border-t border-border pt-5">
+            <button type="button" onClick={() => confirm.current?.close()} className="min-h-12 rounded-full bg-field px-5.5 text-[15px] font-semibold">
+              Keep reviewing
+            </button>
+            <button type="submit" className="min-h-12 rounded-full bg-lime px-5.5 text-[15px] font-bold">
+              Approve anyway
             </button>
           </div>
         </form>

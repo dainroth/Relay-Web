@@ -58,13 +58,13 @@ export async function EditorHome({ projectId, firstName }: { projectId: string; 
         .join(" · "),
       message: decision?.message ?? null,
       notes: latest.comments
-        .toSorted((a, b) => (a.timestamp_ms ?? 1e12) - (b.timestamp_ms ?? 1e12)) // general notes (no time) last
+        .toSorted((a, b) => (a.timestamp_ms ?? 1e12) - (b.timestamp_ms ?? 1e12)) // whole-video notes (no time) last
         .map((c) => ({
           id: c.id,
           time: c.timestamp_ms === null ? null : clock(c.timestamp_ms),
           body: c.body,
           by: c.users?.full_name ?? "Reviewer",
-          fixed: (latestBy(c.comment_status_changes, (s) => s.changed_at)?.status ?? "open") !== "open",
+          status: latestBy(c.comment_status_changes, (s) => s.changed_at)?.status ?? "open",
         })),
     }));
 
